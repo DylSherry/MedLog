@@ -1,4 +1,4 @@
-import { type ReactNode, type TouchEvent, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type Dose, addDays, range, weekStart, weekday } from './logic';
 
 export const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -82,27 +82,41 @@ export const Field = ({ label, hint, children }: { label: string; hint?: string;
 
 export type Mark = { done: number; of: number };
 
-/** The Sunday-to-Saturday strip. Swipe or use the arrows for other weeks. */
+/**
+ * A row of days to swipe through, ending with this week's Saturday. Newest first in a right-to-left row,
+ * so it opens on this week and older weeks can be added on the left without anything jumping.
+ */
 export function Strip({ title, today, started, sel, onSel, mark }: { title: string; today: string; started: string; sel: string; onSel: (d: string) => void; mark: (d: string) => Mark }) {
-  const first = weekStart(sel), latest = first === weekStart(today);
-  const go = (n: number) => { const d = addDays(sel, n); onSel(d > today ? today : d); };
-  const x = useRef<number | null>(null);
-  const end = (e: TouchEvent) => {
-    const dx = e.changedTouches[0]!.clientX - (x.current ?? 0);
-    if (dx > 45) go(-7); else if (dx < -45 && !latest) go(7);
+  const last = addDays(weekStart(today), 6), row = useRef<HTMLDivElement>(null);
+  const [weeks, setWeeks] = useState(8);
+  const [mid, setMid] = useState(() => addDays(last, -3));
+  const days = range(addDays(last, 1 - weeks * 7), last).reverse();
+  const step = () => (row.current!.firstElementChild as HTMLElement).offsetWidth;
+  const onScroll = () => {
+    const r = row.current!, from = Math.abs(r.scrollLeft), w = step();
+    setMid(addDays(last, -Math.round(from / w) - 3));
+    if (r.scrollWidth - r.clientWidth - from < w * 14) setWeeks((n) => n + 8);
   };
+  const toToday = () => {
+    onSel(today);
+    row.current!.scrollTo({ left: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  // Keep the chosen day in view when it's picked from somewhere else, such as the list of entries.
+  useEffect(() => {
+    const r = row.current!, el = r.querySelector<HTMLElement>('[aria-pressed=true]');
+    if (!el) return;
+    const a = el.getBoundingClientRect(), b = r.getBoundingClientRect();
+    if (a.left < b.left || a.right > b.right) r.scrollLeft += a.left + a.width / 2 - (b.left + b.width / 2);
+  }, [sel]);
+  const away = sel !== today || mid < addDays(last, -6);
   return (
     <>
       <header className="head">
-        <div><h1>{title}</h1><span className="sub">{month(sel)} {sel.slice(0, 4)}</span></div>
-        <div className="row">
-          {sel !== today && <button className="pill-btn" onClick={() => onSel(today)}>Today</button>}
-          <button className="round" aria-label="Earlier week" onClick={() => go(-7)}><Icon n="left" size={20} /></button>
-          <button className="round" aria-label="Later week" disabled={latest} onClick={() => go(7)}><Icon n="right" size={20} /></button>
-        </div>
+        <div><h1>{title}</h1><span className="sub">{month(mid)} {mid.slice(0, 4)}</span></div>
+        {away && <button className="pill-btn" onClick={toToday}>Today</button>}
       </header>
-      <section className="strip" key={first} aria-label="Days" onTouchStart={(e) => { x.current = e.touches[0]!.clientX; }} onTouchEnd={end}>
-        {range(first, addDays(first, 6)).map((d) => {
+      <section className="strip" ref={row} aria-label="Days, newest first" onScroll={onScroll}>
+        {days.map((d) => {
           const m = mark(d), future = d > today, done = !future && m.of > 0 && m.done >= m.of;
           const missed = !future && !m.done && d < today && d >= started;
           const say = future ? 'not yet' : done ? 'done' : missed ? 'missed' : m.done ? 'started' : 'empty';
