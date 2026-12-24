@@ -4,7 +4,8 @@
 export type Schedule =
   | { type: 'daily'; times: string[] }
   | { type: 'weekdays'; times: string[]; days: number[] } // 0 = Sunday
-  | { type: 'interval'; times: string[]; every: number };
+  | { type: 'interval'; times: string[]; every: number }
+  | { type: 'cycle'; times: string[]; on: number; off: number }; // e.g. 2 days on, 1 day off
 
 export interface Med {
   id: string;
@@ -14,7 +15,7 @@ export interface Med {
   stock: number; // same unit as the dose
   lowAt: number;
   schedule: Schedule;
-  start: string; // first day, and the anchor for "every X days"
+  start: string; // first day, and the anchor for "every X days" and "on and off"
   through: string; // last day whose doses have been created
   removed?: boolean; // hidden, but its history stays
 }
@@ -31,6 +32,7 @@ export interface Dose {
   unit: string;
   state: DoseState;
   used: number; // units taken from stock, given back if the mark is undone
+  extra?: boolean; // taken outside the schedule
 }
 
 export interface Option { id: string; label: string; none?: boolean; hidden?: boolean }
@@ -95,6 +97,7 @@ export function isDue(med: Pick<Med, 'schedule' | 'start'>, date: string): boole
   const s = med.schedule;
   if (s.type === 'daily') return true;
   if (s.type === 'weekdays') return s.days.includes(weekday(date));
+  if (s.type === 'cycle') return daysBetween(med.start, date) % (s.on + s.off) < s.on;
   return daysBetween(med.start, date) % s.every === 0;
 }
 
@@ -127,7 +130,7 @@ export function createDueDoses(d: Data, today: string): { meds: Med[]; doses: Do
  */
 export function saveMed(d: Data, med: Med, today: string, now: string): { meds: Med[]; doses: Dose[]; dropDoses: string[] } {
   const m = { ...med, schedule: { ...med.schedule, times: [...new Set(med.schedule.times)].sort() } as Schedule, through: today };
-  const mine = d.doses.filter((x) => x.medId === m.id && x.date === today);
+  const mine = d.doses.filter((x) => x.medId === m.id && x.date === today && !x.extra);
   const marked = mine.filter((x) => x.state !== 'unmarked'), open = mine.filter((x) => x.state === 'unmarked');
   let times = isDue(m, today) ? [...m.schedule.times] : [];
   const unmatched = marked.filter((x) => {
@@ -169,6 +172,33 @@ export function markDose(d: Data, id: string, state: DoseState): { meds: Med[]; 
     doses: [{ ...x, state, used }],
     meds: m && used !== x.used ? [{ ...m, stock: tidy(stock - used) }] : [],
   };
+}
+
+/** Marks several doses as one change, such as everything due at 08:00. */
+export function markDoses(d: Data, marks: { id: string; state: DoseState }[]): { meds: Med[]; doses: Dose[] } {
+  const meds = new Map<string, Med>(), doses = new Map<string, Dose>();
+  let now = d;
+  for (const { id, state } of marks) {
+    const c = markDose(now, id, state);
+    c.meds.forEach((m) => meds.set(m.id, m));
+    c.doses.forEach((x) => doses.set(x.id, x));
+    now = { ...now, meds: now.meds.map((m) => meds.get(m.id) ?? m), doses: now.doses.map((x) => doses.get(x.id) ?? x) };
+  }
+  return { meds: [...meds.values()], doses: [...doses.values()] };
+}
+
+/** Logs a dose taken outside the schedule and lowers stock. Scheduled doses aren't affected. */
+export function addExtra(d: Data, medId: string, units: number, date: string, time: string, key: string): { meds: Med[]; doses: Dose[] } {
+  const m = d.meds.find((x) => x.id === medId), id = `${medId}|${date}|${time}|extra-${key}`;
+  if (!m || d.doses.some((x) => x.id === id)) return { meds: [], doses: [] };
+  const used = Math.min(m.stock, units);
+  return { meds: [{ ...m, stock: tidy(m.stock - used) }], doses: [{ ...makeDose(m, date, time), id, units, state: 'taken', used, extra: true }] };
+}
+
+/** Deletes an extra dose and gives its stock back. */
+export function removeExtra(d: Data, id: string): { meds: Med[]; dropDoses: string[] } {
+  const x = d.doses.find((y) => y.id === id && y.extra), m = x && d.meds.find((y) => y.id === x.medId);
+  return { meds: m ? [{ ...m, stock: tidy(m.stock + x!.used) }] : [], dropDoses: x ? [id] : [] };
 }
 
 export const byTime = (a: Dose, b: Dose) => (a.date + a.time + a.name).localeCompare(b.date + b.time + b.name);
@@ -251,7 +281,8 @@ export const firstData = (today: string): Data => ({
 
 /* ---------- backup files ---------- */
 
-export const SCHEMA = 1;
+// 2: extra doses and on-and-off schedules. Files from 1 still open.
+export const SCHEMA = 2;
 export interface Backup { app: 'medlog'; schema: number; exported: string; data: Data }
 export const makeBackup = (d: Data, today: string): Backup => ({ app: 'medlog', schema: SCHEMA, exported: today, data: d });
 
@@ -265,8 +296,9 @@ const checks: Record<Table, (r: Raw) => boolean> = {
     && Array.isArray(m.schedule?.times) && m.schedule.times.length > 0 && m.schedule.times.every(isTime)
     && (m.schedule.type === 'daily'
       || (m.schedule.type === 'weekdays' && Array.isArray(m.schedule.days) && m.schedule.days.length > 0 && m.schedule.days.every((x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 7))
+      || (m.schedule.type === 'cycle' && [m.schedule.on, m.schedule.off].every((n: unknown) => Number.isInteger(n) && (n as number) > 0))
       || (m.schedule.type === 'interval' && Number.isInteger(m.schedule.every) && m.schedule.every > 0)),
-  doses: (x) => isStr(x.id) && isStr(x.medId) && isDate(x.date) && isTime(x.time) && isStr(x.name) && isNum(x.units) && isStr(x.unit) && isNum(x.used) && ['unmarked', 'taken', 'missed'].includes(x.state),
+  doses: (x) => isStr(x.id) && isStr(x.medId) && isDate(x.date) && isTime(x.time) && isStr(x.name) && isNum(x.units) && isStr(x.unit) && isNum(x.used) && ['unmarked', 'taken', 'missed'].includes(x.state) && (x.extra === undefined || typeof x.extra === 'boolean'),
   prompts: (p) => isStr(p.id) && isStr(p.text) && ['single', 'multi'].includes(p.type) && isNum(p.order) && isDate(p.from) && (p.until === undefined || isDate(p.until))
     && Array.isArray(p.options) && p.options.every((o: Raw) => isStr(o?.id) && isStr(o?.label)),
   checkins: (c) => isDate(c.date) && !!c.answers && typeof c.answers === 'object' && Object.values(c.answers).every((a) => Array.isArray(a) && a.every(isStr)),

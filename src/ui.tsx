@@ -41,13 +41,21 @@ export const Face = ({ level, size = 30 }: { level: number; size?: number }) => 
   </svg>
 );
 
+/**
+ * When something moves or closes under her finger, the second half of a double tap could land on
+ * whatever is there now. This ignores taps for a moment.
+ */
+let ignoreUntil = 0;
+export const settle = () => { ignoreUntil = performance.now() + 400; };
+window.addEventListener('click', (e) => { if (performance.now() < ignoreUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 export function Sheet({ title, onClose, children, action }: { title: string; onClose: () => void; children: ReactNode; action?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
     if (!d.open) d.showModal();
     document.documentElement.classList.add('locked');
-    return () => document.documentElement.classList.remove('locked');
+    return () => { document.documentElement.classList.remove('locked'); settle(); };
   }, []);
   return (
     <dialog ref={ref} className="sheet" aria-labelledby="sheet-title" onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>

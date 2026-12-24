@@ -33,7 +33,7 @@ export function App() {
   if (!d.settings[0]!.name && !welcomed()) return <Welcome />;
   return (
     <>
-      {tab === 'home' && <Home key={today} d={d} today={today} time={time} go={go} onSettings={() => setSettings(true)} onAddMed={() => { go('pill'); setAdding(true); }} />}
+      {tab === 'home' && <Home key={today} d={d} today={today} time={time} go={go} toast={toast} onSettings={() => setSettings(true)} onAddMed={() => { go('pill'); setAdding(true); }} />}
       {tab === 'log' && <Logbook key={today} d={d} today={today} />}
       {tab === 'track' && <Trackers key={today} d={d} today={today} toast={toast} />}
       {tab === 'pill' && <Inventory d={d} today={today} time={time} adding={adding} setAdding={setAdding} />}

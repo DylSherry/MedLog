@@ -213,3 +213,75 @@ describe('backup', () => {
     expect(m.meds[0]!.stock).toBe(28);
   });
 });
+
+describe('on and off schedule', () => {
+  const m = med({ stock: 6, start: '2026-12-23', schedule: { type: 'cycle', times: ['08:00'], on: 2, off: 1 } });
+  it('repeats 2 days on, 1 day off, also when she starts partway through', () => {
+    expect(L.range('2026-12-23', '2026-12-31').map((x) => L.isDue(m, x))).toEqual([true, true, false, true, true, false, true, true, false]);
+    expect(L.isDue(m, '2026-12-22')).toBe(false);
+  });
+  it('only creates doses on the days on', () => {
+    const d = open(data({ ...m, through: '2026-12-23' }), '2026-12-29');
+    expect(d.doses.map((x) => x.date).sort()).toEqual([T, '2026-12-26', '2026-12-27', '2026-12-29']);
+  });
+  it('works out the refill date over the days off', () => {
+    const d = open(data(m)); // 24, 26, 27, 29, 30 Dec and 1 Jan covered; 2 Jan isn't
+    expect(L.refillBy(d, d.meds.find((x) => x.id === 'm')!, T)).toBe('2027-01-01');
+  });
+});
+
+describe('extra doses', () => {
+  it('lower stock, leave the schedule alone, and give stock back when removed', () => {
+    let d = open(data(med()));
+    d = apply(d, L.addExtra(d, 'm', 2, T, '11:00', 'k'));
+    d = apply(d, L.addExtra(d, 'm', 2, T, '11:00', 'k')); // the same one again does nothing
+    expect(d.meds[0]!.stock).toBe(28);
+    const x = d.doses.find((y) => y.extra)!;
+    expect(x.state).toBe('taken');
+    expect(d.doses.filter((y) => !y.extra && y.state === 'unmarked')).toHaveLength(2);
+    d = apply(d, L.removeExtra(d, x.id));
+    expect(d.meds[0]!.stock).toBe(30);
+    expect(d.doses).toHaveLength(2);
+  });
+  it('at a scheduled time do not replace or hide that dose, even after an edit', () => {
+    let d = open(data(med()));
+    d = apply(d, L.addExtra(d, 'm', 1, T, '18:00', 'k'));
+    d = apply(d, L.saveMed(d, { ...d.meds[0]!, name: 'Iron plus' }, T, '07:00'));
+    expect(L.dosesOn(d, T).filter((x) => !x.extra).map((x) => x.time)).toEqual(['08:00', '18:00']);
+    expect(d.doses.filter((x) => x.extra)).toHaveLength(1);
+  });
+  it('never take stock below zero, or invent any', () => {
+    let d = open(data(med({ stock: 1 })));
+    d = apply(d, L.addExtra(d, 'm', 2, T, '11:00', 'k'));
+    expect(d.meds[0]!.stock).toBe(0);
+    d = apply(d, L.removeExtra(d, d.doses.find((x) => x.extra)!.id));
+    expect(d.meds[0]!.stock).toBe(1);
+  });
+  it('cannot remove a scheduled dose by mistake', () => {
+    const d = open(data(med()));
+    expect(L.removeExtra(d, `m|${T}|08:00`)).toEqual({ meds: [], dropDoses: [] });
+  });
+});
+
+describe('marking a group', () => {
+  it('marks them all in one change and undoes exactly', () => {
+    const d = open(data(med(), med({ id: 'n', name: 'Zinc', dose: 2, stock: 10 })));
+    const ids = [`m|${T}|08:00`, `n|${T}|08:00`, `m|${T}|18:00`];
+    const after = apply(d, L.markDoses(d, ids.map((id) => ({ id, state: 'taken' }))));
+    expect(Object.fromEntries(after.meds.map((m) => [m.id, m.stock]))).toEqual({ m: 28, n: 8 });
+    const back = apply(after, L.markDoses(after, ids.map((id) => ({ id, state: 'unmarked' }))));
+    expect(Object.fromEntries(back.meds.map((m) => [m.id, m.stock]))).toEqual({ m: 30, n: 10 });
+  });
+});
+
+describe('older backups', () => {
+  it('from version 1 still open, and new kinds of data come back the same', () => {
+    let d = open(data(med({ schedule: { type: 'cycle', times: ['08:00'], on: 2, off: 1 } })));
+    expect(L.readBackup(JSON.stringify({ ...L.makeBackup(open(data(med())), T), schema: 1 })).data.meds).toHaveLength(1);
+    d = apply(d, L.addExtra(d, 'm', 1, T, '11:00', 'k'));
+    expect(L.readBackup(JSON.stringify(L.makeBackup(d, T))).data).toEqual(d);
+    const bad: any = JSON.parse(JSON.stringify(L.makeBackup(d, T)));
+    bad.data.meds[0].schedule.off = 0;
+    expect(() => L.readBackup(JSON.stringify(bad))).toThrow(/damaged/);
+  });
+});

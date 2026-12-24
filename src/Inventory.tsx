@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { type Data, type Med, type Schedule, isLow, refillBy, removeMed, saveMed, tidy } from './logic';
+import { type Data, type Med, type Schedule, isLow, refillBy, removeMed, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
 import { commit, getData } from './store';
 import { DAY, DAYS, Field, Icon, Seg, Sheet, count, newId, num, shortDate } from './ui';
 
 export const scheduleText = (s: Schedule) => {
-  const when = s.type === 'daily' ? 'Every day' : s.type === 'interval' ? (s.every === 1 ? 'Every day' : `Every ${s.every} days`) : [...s.days].sort().map((x) => DAY[x]).join(', ');
+  const when = s.type === 'daily' ? 'Every day' : s.type === 'cycle' ? `${count(s.on, 'day')} on, ${count(s.off, 'day')} off,` : s.type === 'interval' ? (s.every === 1 ? 'Every day' : `Every ${s.every} days`) : [...s.days].sort().map((x) => DAY[x]).join(', ');
   return `${when} at ${s.times.join(', ')}`;
 };
 
@@ -66,24 +66,30 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const [times, setTimes] = useState(s?.times ?? ['08:00']);
   const [days, setDays] = useState(s?.type === 'weekdays' ? s.days : []);
   const [every, setEvery] = useState(s?.type === 'interval' ? String(s.every) : '2');
+  const [on, setOn] = useState(s?.type === 'cycle' ? String(s.on) : '2');
+  const [off, setOff] = useState(s?.type === 'cycle' ? String(s.off) : '1');
   const [start, setStart] = useState(med?.start ?? today);
   const [sure, setSure] = useState(false);
   const [tried, setTried] = useState(false);
 
-  const n = { dose: num(dose), stock: num(stock), low: num(low), every: num(every) }, clean = times.filter(Boolean);
+  const anchored = type === 'interval' || type === 'cycle';
+  const n = { dose: num(dose), stock: num(stock), low: num(low), every: num(every), on: num(on), off: num(off) }, clean = times.filter(Boolean);
   const error = !name.trim() ? 'Add a name.' : !unit.trim() ? 'Add a unit, such as tablet.' : !(n.dose > 0 && n.dose <= 1e4) ? 'Check the amount per dose.' : !(n.stock >= 0 && n.stock <= 1e5) ? 'Add how much you have left.'
     : !(n.low >= 0) ? 'Check the low-stock level.' : !clean.length ? 'Add at least one time.' : new Set(clean).size < clean.length ? 'Two of the times are the same.' : type === 'weekdays' && !days.length ? 'Pick at least one day.'
-      : type === 'interval' && !(Number.isInteger(n.every) && n.every >= 1 && n.every <= 365) ? 'Check the number of days.' : type === 'interval' && !start ? 'Pick a starting day.' : '';
-  const passed = !med && start <= today ? clean.filter((t) => t <= time) : [];
+      : type === 'interval' && !(Number.isInteger(n.every) && n.every >= 1 && n.every <= 365) ? 'Check the number of days.'
+        : type === 'cycle' && ![n.on, n.off].every((x) => Number.isInteger(x) && x >= 1 && x <= 180) ? 'Check the days on and off.' : anchored && !start ? 'Pick a starting day.' : '';
+  const schedule: Schedule = type === 'daily' ? { type, times: clean } : type === 'weekdays' ? { type, times: clean, days } : type === 'cycle' ? { type, times: clean, on: n.on, off: n.off } : { type, times: clean, every: n.every };
+  const plan = { schedule, start: anchored ? start : today };
+  const passed = !med && !error && isDue(plan, today) ? clean.filter((t) => t <= time) : [];
+  const preview = anchored && start && (type === 'cycle' ? n.on >= 1 && n.off >= 1 : n.every >= 1);
 
   const save = () => {
     setTried(true);
     if (error) return;
-    const schedule: Schedule = type === 'daily' ? { type, times: clean } : type === 'weekdays' ? { type, times: clean, days } : { type, times: clean, every: n.every };
     const now = med && getData().meds.find((x) => x.id === med.id);
     // If a dose was marked while this form was open, keep that change unless she typed a new stock count.
     const left = now && stock === String(med.stock) ? now.stock : tidy(n.stock);
-    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: tidy(n.low), schedule, start: type === 'interval' ? start : med && med.start <= today ? med.start : today, through: today }, today, time)).catch(() => {});
+    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: tidy(n.low), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today }, today, time)).catch(() => {});
     onClose();
   };
   return (
@@ -98,9 +104,13 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
         <Field label="Left right now"><input inputMode="decimal" value={stock} onChange={(e) => setStock(e.target.value)} /></Field>
       </div>
       <fieldset className="rows"><legend>When you take it</legend>
-        <Seg label="Schedule" value={type} options={[['daily', 'Every day'], ['weekdays', 'Set days'], ['interval', 'Every X days']]} onChange={setType} />
+        <Seg label="Schedule" value={type} options={[['daily', 'Daily'], ['weekdays', 'Set days'], ['interval', 'Every X'], ['cycle', 'On & off']]} onChange={setType} />
         {type === 'weekdays' && <div className="week">{DAY.map((x, i) => <button key={x} aria-label={DAYS[i]} aria-pressed={days.includes(i)} onClick={() => setDays(days.includes(i) ? days.filter((y) => y !== i) : [...days, i])}>{x.slice(0, 2)}</button>)}</div>}
-        {type === 'interval' && <div className="two"><Field label="Days between"><input inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} /></Field><Field label={med ? 'Counted from' : 'First dose on'}><input type="date" value={start} min={med ? undefined : today} onChange={(e) => setStart(e.target.value)} /></Field></div>}
+        {type === 'interval' && <div className="two"><Field label="Days between"><input inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} /></Field><Field label="A day you take it"><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field></div>}
+        {type === 'cycle' && <><div className="two"><Field label="Days on"><input inputMode="numeric" value={on} onChange={(e) => setOn(e.target.value)} /></Field><Field label="Days off"><input inputMode="numeric" value={off} onChange={(e) => setOff(e.target.value)} /></Field></div>
+          <Field label="First day on" hint="If you're partway through, pick the day this round started."><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field></>}
+        {preview && <div className="plan" role="img" aria-label={`Next 7 days: ${range(today, addDays(today, 6)).map((x) => `${DAYS[weekday(x)]} ${isDue(plan, x) ? 'take' : 'off'}`).join(', ')}`}>
+          {range(today, addDays(today, 6)).map((x) => <span key={x} className={isDue(plan, x) ? 'yes' : ''}><small>{DAY[weekday(x)]}</small><i>{isDue(plan, x) ? <Icon n="tick" size={16} /> : 'Off'}</i></span>)}</div>}
         {times.map((t, i) => (
           <div className="edit" key={i}><input type="time" aria-label={`Time ${i + 1}`} value={t} onChange={(e) => setTimes(times.map((x, k) => (k === i ? e.target.value : x)))} />
             {times.length > 1 && <button className="round flat" aria-label={`Remove time ${i + 1}`} onClick={() => setTimes(times.filter((_, k) => k !== i))}><Icon n="cross" size={18} /></button>}</div>
