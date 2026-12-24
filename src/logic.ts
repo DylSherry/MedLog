@@ -1,6 +1,8 @@
 // Pure rules for doses, stock, schedules, refills and check-ins.
 // No storage or network calls here, so all of it can be tested with fixed inputs.
 
+import type { Theme } from './theme';
+
 export type Schedule =
   | { type: 'daily'; times: string[] }
   | { type: 'weekdays'; times: string[]; days: number[] } // 0 = Sunday
@@ -60,6 +62,7 @@ export interface Settings {
   bottles: Bottle[];
   mainBottle: string;
   lastExport?: string;
+  theme?: Theme;
 }
 
 export interface Data {

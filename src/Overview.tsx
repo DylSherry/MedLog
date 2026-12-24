@@ -40,7 +40,7 @@ export function Overview({ d, today }: { d: Data; today: string }) {
   const label = (g: string[]) => (days.length <= 7 ? DAY[weekday(g[0]!)]! : shortDate(g[0]!));
   const per = step === 1 ? 'each day' : 'each week';
 
-  const doseBars: Bar[] = groups.map((g) => { const q = g.flatMap((y) => x.doses.get(y) ?? []), c = (k: string) => q.filter((y) => !y.extra && y.state === k).length; return { label: label(g), parts: [{ v: c('taken'), c: 'var(--med)' }, { v: c('missed'), c: 'var(--low)' }, { v: c('unmarked'), c: 'var(--rest)' }, { v: q.filter((y) => y.extra).length, c: 'var(--ok)' }] }; });
+  const doseBars: Bar[] = groups.map((g) => { const q = g.flatMap((y) => x.doses.get(y) ?? []), c = (k: string) => q.filter((y) => !y.extra && y.state === k).length; return { label: label(g), parts: [{ v: c('taken'), c: 'var(--med)' }, { v: c('missed'), c: 'var(--low)' }, { v: c('unmarked'), c: 'var(--rest)' }, { v: q.filter((y) => y.extra).length, c: 'var(--extra)' }] }; });
   const waterBars: Bar[] = groups.map((g) => { const q = g.map((y) => x.water.get(y) ?? 0).filter(Boolean); return { label: label(g), parts: [{ v: q.length ? fromMl(q.reduce((p, r) => p + r, 0) / q.length, u) : 0, c: 'var(--water)' }] }; });
   const tally = (p: Prompt) => p.options.map((o) => ({ o, n: days.filter((y) => x.answers.get(y)?.[p.id]?.includes(o.id)).length })).filter((r) => r.n).sort((q, r) => r.n - q.n);
 
@@ -57,7 +57,7 @@ export function Overview({ d, today }: { d: Data; today: string }) {
       {view === 'charts' && <section className="block">
         {show('doses') && <Panel title="Doses" sub={per} none={!every1.length && 'No doses in this time.'}>
           <Bars bars={doseBars} say={`${taken} taken, ${missed} missed`} />
-          <Legend items={[['var(--med)', 'Taken'], ['var(--low)', 'Missed'], ['var(--rest)', 'Not marked'], ...(extras ? [['var(--ok)', 'Extra'] as [string, string]] : [])]} /></Panel>}
+          <Legend items={[['var(--med)', 'Taken'], ['var(--low)', 'Missed'], ['var(--rest)', 'Not marked'], ...(extras ? [['var(--extra)', 'Extra'] as [string, string]] : [])]} /></Panel>}
         {show('mood') && (prompts.length ? prompts.map((p) => <Panel key={p.id} title={p.text} sub={p.type === 'multi' ? 'number of days' : per}>
           {p.type === 'single' ? <Levels p={p} groups={groups} label={label} get={(y) => x.answers.get(y)?.[p.id]?.[0]} /> : <Counts rows={tally(p).map((r) => [r.o.label, r.n])} />}</Panel>)
           : <Panel title="Symptoms and mood" none="No check-ins in this time." />)}

@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { type Backup, type Data, makeBackup, mergeData, readBackup } from './logic';
 import { commit, getData, replaceAll } from './store';
-import { Field, Sheet, count, longDate } from './ui';
+import { Field, Icon, Sheet, count, longDate } from './ui';
 
-export function SettingsSheet({ d, today, onClose, toast }: { d: Data; today: string; onClose: () => void; toast: (t: string) => void }) {
+export function SettingsSheet({ d, today, onClose, onColours, toast }: { d: Data; today: string; onClose: () => void; onColours: () => void; toast: (t: string) => void }) {
   const s = d.settings[0]!;
   const [name, setName] = useState(s.name);
   const [error, setError] = useState('');
   const [found, setFound] = useState<Backup | null>(null);
-  const close = () => { if (name.trim() !== s.name) commit({ settings: [{ ...getData().settings[0]!, name: name.trim() }] }).catch(() => {}); onClose(); };
+  const saveName = () => { if (name.trim() !== s.name) commit({ settings: [{ ...getData().settings[0]!, name: name.trim() }] }).catch(() => {}); };
+  const close = () => { saveName(); onClose(); };
 
   const exportFile = async () => {
     setError('');
@@ -36,6 +37,7 @@ export function SettingsSheet({ d, today, onClose, toast }: { d: Data; today: st
   return (
     <Sheet title="Settings" onClose={close}>
       <Field label="Your name"><input value={name} maxLength={30} autoComplete="off" onChange={(e) => setName(e.target.value)} /></Field>
+      <button className="link" onClick={() => { saveName(); onColours(); }}><span className="grow"><b>Colours</b><small>Change how MedLog looks</small></span><span className="peek" aria-hidden="true"><i /><i /><i /></span><Icon n="right" size={18} /></button>
       <section className="rows">
         <h3>Backup</h3>
         <p className="lead">Everything is stored only on this phone. Save a backup file regularly, for example to iCloud Drive.</p>

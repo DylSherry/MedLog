@@ -5,6 +5,9 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import { App } from './App';
 import { start } from './store';
+import { applySavedTheme } from './theme';
+
+applySavedTheme();
 
 // New versions load while the app is in the background, so nothing reloads while she's typing.
 let waiting = false;
