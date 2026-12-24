@@ -88,4 +88,5 @@ export async function replaceAll(d: Data) {
 
 export const refreshDoses = () => commit(createDueDoses(data, dateOf(new Date())));
 export const getData = () => data;
+export const subscribe = (f: () => void) => { listeners.add(f); };
 export const useData = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, getData);

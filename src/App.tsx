@@ -3,6 +3,7 @@ import { dateOf, timeOf } from './logic';
 import { commit, refreshDoses, setErrorHandler, useData } from './store';
 import { Home } from './Home';
 import { Inventory } from './Inventory';
+import { LinkSheet } from './LinkSheet';
 import { Logbook } from './Logbook';
 import { Overview } from './Overview';
 import { SettingsSheet } from './SettingsSheet';
@@ -18,7 +19,7 @@ type Toast = { text: string; undo?: () => void; n: number };
 export function App() {
   const d = useData(), now = useNow(), today = dateOf(now), time = timeOf(now);
   const [tab, setTab] = useState<Tab>('home');
-  const [settings, setSettings] = useState<'' | 'main' | 'colours'>('');
+  const [settings, setSettings] = useState<'' | 'main' | 'colours' | 'link'>('');
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<Toast | null>(null);
   const timer = useRef(0);
@@ -37,12 +38,13 @@ export function App() {
   if (!d.settings[0]!.name && !welcomed()) return <Welcome />;
   return (
     <>
-      {tab === 'home' && <Home key={today} d={d} today={today} time={time} go={go} toast={toast} onSettings={() => setSettings('main')} onAddMed={() => { go('pill'); setAdding(true); }} />}
+      {tab === 'home' && <Home key={today} d={d} today={today} time={time} go={go} toast={toast} onSettings={() => setSettings('main')} onLink={() => setSettings('link')} onAddMed={() => { go('pill'); setAdding(true); }} />}
       {tab === 'log' && <Logbook key={today} d={d} today={today} />}
       {tab === 'track' && <Trackers key={today} d={d} today={today} toast={toast} />}
       {tab === 'pill' && <Inventory d={d} today={today} time={time} adding={adding} setAdding={setAdding} />}
       {tab === 'chart' && <Overview key={today} d={d} today={today} />}
-      {settings === 'main' && <SettingsSheet d={d} today={today} toast={toast} onClose={() => setSettings('')} onColours={() => setSettings('colours')} />}
+      {settings === 'main' && <SettingsSheet d={d} today={today} toast={toast} onClose={() => setSettings('')} onColours={() => setSettings('colours')} onLink={() => setSettings('link')} />}
+      {settings === 'link' && <LinkSheet toast={toast} onClose={() => setSettings('')} />}
       {settings === 'colours' && <ThemeSheet onClose={() => setSettings('')} />}
       <div className="toast-area" role="status">{note && <div className="toast" key={note.n}>{note.text}{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</div>
       <nav aria-label="Main">{TABS.map(([k, l]) => <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => go(k)}><Icon n={k} fill={tab === k && k !== 'chart'} />{l}</button>)}</nav>

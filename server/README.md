@@ -1,0 +1,31 @@
+# MedLog server
+
+An optional small server for a Raspberry Pi. It sends dose reminders and keeps locked weekly backups.
+
+It stores reminder times and locked files. It never receives medication names in reminders, and it can't open the backups.
+
+## Set up
+
+Needs Docker, Docker Compose and Tailscale 1.38.3 or later.
+
+```bash
+git clone https://github.com/DylSherry/MedLog.git ~/medlog
+cd ~/medlog/server
+docker compose up -d --build
+curl http://127.0.0.1:8787/health        # {"ok":true}
+tailscale serve status                   # check port 8443 isn't used already
+sudo tailscale funnel --bg --https=8443 8787
+docker compose exec medlog node main.mjs code https://YOUR-PI.YOUR-TAILNET.ts.net:8443
+```
+
+Paste the printed code into MedLog under **Settings > Reminders and backup**. The code is a password: never post it anywhere.
+
+## Look after it
+
+```bash
+docker compose logs --tail 20            # what it has been doing
+git pull && docker compose up -d --build # update
+sudo tailscale funnel --https=8443 off   # take it off the internet
+```
+
+Everything it stores is in `server/data`. Keep that folder: it holds the backups and the keys that reminders depend on.

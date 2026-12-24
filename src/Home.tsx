@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { type Data, type Dose, addExtra, byTime, checkInCount, dosesOn, fromMl, isLow, markDose, markDoses, refillBy, removeExtra, waterOn } from './logic';
+import { backupLate, useLink } from './link';
 import { commit, getData } from './store';
 import { Field, Icon, Sheet, count, doseText, longDate, newId, num, settle, shortDate } from './ui';
 
@@ -19,7 +20,8 @@ function Ring({ value, of, label, f, color, onClick }: { value: string; of: stri
   );
 }
 
-export function Home({ d, today, time, go, toast, onSettings, onAddMed }: { d: Data; today: string; time: string; go: Go; toast: (t: string, undo?: () => void) => void; onSettings: () => void; onAddMed: () => void }) {
+export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }: { d: Data; today: string; time: string; go: Go; toast: (t: string, undo?: () => void) => void; onSettings: () => void; onLink: () => void; onAddMed: () => void }) {
+  const link = useLink();
   const [last, setLast] = useState<{ id: string; state: Dose['state'] }[]>([]);
   const [pick, setPick] = useState<string | null>(null);
   const [late, setLate] = useState(false);
@@ -132,6 +134,13 @@ export function Home({ d, today, time, go, toast, onSettings, onAddMed }: { d: D
             })}
           </ol>}
         </section>
+      )}
+
+      {link && (link.problem || backupLate(link)) && (
+        <button className="card notice" onClick={onLink}>
+          <span className="badge due"><Icon n="settings" /></span>
+          <span className="grow"><b>{link.problem === 'push' ? 'Reminders have stopped' : link.problem ? "The Pi isn't connected" : 'No backup for two weeks'}</b><small>Tap to fix it</small></span><Icon n="right" size={18} />
+        </button>
       )}
 
       {earlier.length > 0 && (

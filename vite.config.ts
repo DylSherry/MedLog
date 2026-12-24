@@ -1,15 +1,16 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json' with { type: 'json' };
 
 export default defineConfig({
+  test: { include: ['tests/**/*.test.ts'] },
   base: './', // works at any address, including github.io/MedLog
   define: { __VERSION__: JSON.stringify(pkg.version) },
   plugins: [react(), VitePWA({
     registerType: 'prompt',
     includeAssets: ['apple-touch-icon.png', 'icon-192.png'],
-    workbox: { globPatterns: ['**/*.{js,css,html,woff2,png}'], cleanupOutdatedCaches: true },
+    workbox: { globPatterns: ['**/*.{js,css,html,woff2,png}'], cleanupOutdatedCaches: true, importScripts: ['push.js'] },
     manifest: {
       name: 'MedLog', short_name: 'MedLog', description: 'A private log for medication, wellbeing and water.', lang: 'en',
       display: 'standalone', orientation: 'portrait', start_url: './', scope: './', background_color: '#f8f5fc', theme_color: '#f8f5fc',

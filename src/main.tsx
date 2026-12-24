@@ -4,6 +4,7 @@ import { registerSW } from 'virtual:pwa-register';
 import '@fontsource-variable/figtree';
 import './style.css';
 import { App } from './App';
+import { startLink } from './link';
 import { start } from './store';
 import { applySavedTheme } from './theme';
 
@@ -42,6 +43,6 @@ function Root() {
 
 const root = createRoot(document.getElementById('root')!);
 start().then(
-  () => root.render(<StrictMode><Root /></StrictMode>),
+  () => { root.render(<StrictMode><Root /></StrictMode>); startLink(); },
   () => root.render(<main className="welcome"><h1>MedLog couldn't open your data</h1><p className="lead">Close the app fully and open it again. Don't delete the app, because your data is stored in it.</p><button className="main" onClick={() => location.reload()}>Try again</button></main>),
 );
