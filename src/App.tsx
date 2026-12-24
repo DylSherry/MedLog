@@ -1,0 +1,67 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { dateOf, timeOf } from './logic';
+import { commit, refreshDoses, setErrorHandler, useData } from './store';
+import { Home } from './Home';
+import { Inventory } from './Inventory';
+import { Logbook } from './Logbook';
+import { Overview } from './Overview';
+import { SettingsSheet } from './SettingsSheet';
+import { Trackers } from './Trackers';
+import { Icon, useNow } from './ui';
+
+const TABS = [['home', 'Home'], ['log', 'Logbook'], ['track', 'Trackers'], ['pill', 'Inventory'], ['chart', 'Overview']] as const;
+type Tab = (typeof TABS)[number][0];
+type Toast = { text: string; undo?: () => void; n: number };
+
+export function App() {
+  const d = useData(), now = useNow(), today = dateOf(now), time = timeOf(now);
+  const [tab, setTab] = useState<Tab>('home');
+  const [settings, setSettings] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [note, setNote] = useState<Toast | null>(null);
+  const timer = useRef(0);
+  const toast = useCallback((text: string, undo?: () => void) => {
+    clearTimeout(timer.current);
+    setNote({ text, undo, n: Date.now() });
+    timer.current = window.setTimeout(() => setNote(null), 5000);
+  }, []);
+  const go = (t: Tab) => { setTab(t); setNote(null); window.scrollTo(0, 0); };
+
+  useEffect(() => setErrorHandler(() => toast("That wasn't saved. Please try again.")), [toast]);
+  useEffect(() => { refreshDoses().catch(() => {}); }, [today]);
+
+  if (!d.settings[0]!.name && !welcomed()) return <Welcome />;
+  return (
+    <>
+      {tab === 'home' && <Home key={today} d={d} today={today} time={time} go={go} onSettings={() => setSettings(true)} onAddMed={() => { go('pill'); setAdding(true); }} />}
+      {tab === 'log' && <Logbook key={today} d={d} today={today} />}
+      {tab === 'track' && <Trackers key={today} d={d} today={today} toast={toast} />}
+      {tab === 'pill' && <Inventory d={d} today={today} time={time} adding={adding} setAdding={setAdding} />}
+      {tab === 'chart' && <Overview key={today} d={d} today={today} />}
+      {settings && <SettingsSheet d={d} today={today} toast={toast} onClose={() => setSettings(false)} />}
+      <div className="toast-area" role="status">{note && <div className="toast" key={note.n}>{note.text}{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</div>
+      <nav aria-label="Main">{TABS.map(([k, l]) => <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => go(k)}><Icon n={k} fill={tab === k && k !== 'chart'} />{l}</button>)}</nav>
+    </>
+  );
+}
+
+const welcomed = () => { try { return localStorage.getItem('welcomed') === '1'; } catch { return false; } };
+
+function Welcome() {
+  const [name, setName] = useState(''), s = useData().settings[0]!;
+  const start = () => {
+    try { localStorage.setItem('welcomed', '1'); } catch { /* she'll just see this once more */ }
+    commit({ settings: [{ ...s, name: name.trim() }] }).catch(() => {});
+  };
+  return (
+    <main className="welcome">
+      <img src="./icon-192.png" alt="" width="84" height="84" />
+      <h1>Welcome to MedLog</h1>
+      <p className="lead">Keep track of your medication, how you feel and your water. Everything stays on this phone.</p>
+      <form onSubmit={(e) => { e.preventDefault(); start(); }}>
+        <label className="field"><span>What's your name? (optional)</span><input value={name} maxLength={30} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>
+        <button className="main">Start</button>
+      </form>
+    </main>
+  );
+}

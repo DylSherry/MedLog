@@ -1,0 +1,324 @@
+// Pure rules for doses, stock, schedules, refills and check-ins.
+// No storage or network calls here, so all of it can be tested with fixed inputs.
+
+export type Schedule =
+  | { type: 'daily'; times: string[] }
+  | { type: 'weekdays'; times: string[]; days: number[] } // 0 = Sunday
+  | { type: 'interval'; times: string[]; every: number };
+
+export interface Med {
+  id: string;
+  name: string;
+  dose: number; // units per dose
+  unit: string;
+  stock: number; // same unit as the dose
+  lowAt: number;
+  schedule: Schedule;
+  start: string; // first day, and the anchor for "every X days"
+  through: string; // last day whose doses have been created
+  removed?: boolean; // hidden, but its history stays
+}
+
+export type DoseState = 'unmarked' | 'taken' | 'missed';
+
+export interface Dose {
+  id: string; // medId|date|time, so the same dose can never exist twice
+  medId: string;
+  date: string;
+  time: string;
+  name: string;
+  units: number;
+  unit: string;
+  state: DoseState;
+  used: number; // units taken from stock, given back if the mark is undone
+}
+
+export interface Option { id: string; label: string; none?: boolean; hidden?: boolean }
+export interface Prompt {
+  id: string;
+  text: string;
+  type: 'single' | 'multi';
+  faces?: boolean;
+  options: Option[];
+  order: number;
+  from: string; // asked on days from here...
+  until?: string; // ...up to, but not including, here
+}
+export interface CheckIn { date: string; answers: Record<string, string[]> }
+export interface Water { date: string; ml: number }
+export interface Entry { date: string; text: string }
+export type WaterUnit = 'ml' | 'L' | 'fl oz';
+export interface Bottle { id: string; ml: number; name: string }
+export interface Settings {
+  id: 'main';
+  name: string;
+  started: string;
+  waterUnit: WaterUnit;
+  goal: number | null; // ml
+  bottles: Bottle[];
+  mainBottle: string;
+  lastExport?: string;
+}
+
+export interface Data {
+  meds: Med[];
+  doses: Dose[];
+  prompts: Prompt[];
+  checkins: CheckIn[];
+  water: Water[];
+  entries: Entry[];
+  settings: Settings[];
+}
+export type Table = keyof Data;
+export const TABLES: Table[] = ['meds', 'doses', 'prompts', 'checkins', 'water', 'entries', 'settings'];
+export const keyOf = (t: Table) => (t === 'checkins' || t === 'water' || t === 'entries' ? 'date' : 'id');
+
+/* ---------- dates: plain local 'YYYY-MM-DD' and 'HH:MM', never timestamps ---------- */
+
+const two = (n: number) => String(n).padStart(2, '0');
+export const dateOf = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+export const timeOf = (d: Date) => `${two(d.getHours())}:${two(d.getMinutes())}`;
+const utc = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+export const addDays = (s: string, n: number) => new Date(utc(s) + n * 864e5).toISOString().slice(0, 10);
+export const daysBetween = (a: string, b: string) => Math.round((utc(b) - utc(a)) / 864e5);
+export const weekday = (s: string) => new Date(utc(s)).getUTCDay();
+export const weekStart = (s: string) => addDays(s, -weekday(s));
+export const range = (a: string, b: string) => Array.from({ length: Math.max(0, daysBetween(a, b) + 1) }, (_, i) => addDays(a, i));
+
+/** Avoids 0.1 + 0.2 style leftovers with half and quarter tablets. */
+export const tidy = (n: number) => Math.round(n * 1000) / 1000;
+
+/* ---------- schedules and doses ---------- */
+
+export function isDue(med: Pick<Med, 'schedule' | 'start'>, date: string): boolean {
+  if (date < med.start) return false;
+  const s = med.schedule;
+  if (s.type === 'daily') return true;
+  if (s.type === 'weekdays') return s.days.includes(weekday(date));
+  return daysBetween(med.start, date) % s.every === 0;
+}
+
+const makeDose = (m: Med, date: string, time: string): Dose => ({
+  id: `${m.id}|${date}|${time}`, medId: m.id, date, time, name: m.name, units: m.dose, unit: m.unit, state: 'unmarked', used: 0,
+});
+
+/** Creates the doses for every day up to today that don't exist yet. Never marks anything. */
+export function createDueDoses(d: Data, today: string): { meds: Med[]; doses: Dose[] } {
+  const have = new Set(d.doses.map((x) => x.id));
+  const meds: Med[] = [], doses: Dose[] = [];
+  for (const m of d.meds) {
+    if (m.removed || m.through >= today) continue;
+    for (const date of range(addDays(m.through, 1), today)) {
+      if (!isDue(m, date)) continue;
+      for (const t of m.schedule.times) {
+        const x = makeDose(m, date, t);
+        if (!have.has(x.id)) doses.push(x);
+      }
+    }
+    meds.push({ ...m, through: today });
+  }
+  return { meds, doses };
+}
+
+/**
+ * Saves a new or edited medication and rebuilds today's doses to match.
+ * Doses already marked are never touched. A dose time that has already passed today isn't added,
+ * because the stock she types in is what's left now.
+ */
+export function saveMed(d: Data, med: Med, today: string, now: string): { meds: Med[]; doses: Dose[]; dropDoses: string[] } {
+  const m = { ...med, schedule: { ...med.schedule, times: [...new Set(med.schedule.times)].sort() } as Schedule, through: today };
+  const mine = d.doses.filter((x) => x.medId === m.id && x.date === today);
+  const marked = mine.filter((x) => x.state !== 'unmarked'), open = mine.filter((x) => x.state === 'unmarked');
+  let times = isDue(m, today) ? [...m.schedule.times] : [];
+  const unmatched = marked.filter((x) => {
+    if (!times.includes(x.time)) return true;
+    times = times.filter((t) => t !== x.time);
+    return false;
+  });
+  // A marked dose whose time was edited still counts as that dose, so drop the nearest new time.
+  const mins = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3);
+  for (const x of unmatched) {
+    const near = [...times].sort((a, b) => Math.abs(mins(a) - mins(x.time)) - Math.abs(mins(b) - mins(x.time)))[0];
+    times = times.filter((t) => t !== near);
+  }
+  const doses = times.filter((t) => t > now || open.some((x) => x.time === t)).map((t) => makeDose(m, today, t));
+  const keep = new Set(doses.map((x) => x.id));
+  return { meds: [m], doses, dropDoses: open.filter((x) => !keep.has(x.id)).map((x) => x.id) };
+}
+
+/** Hides a medication. Marked doses stay in the history; unmarked ones go. */
+export function removeMed(d: Data, id: string) {
+  const m = d.meds.find((x) => x.id === id);
+  return {
+    meds: m ? [{ ...m, removed: true }] : [],
+    dropDoses: d.doses.filter((x) => x.medId === id && x.state === 'unmarked').map((x) => x.id),
+  };
+}
+
+/**
+ * The only way a dose changes state. Dose and stock change together.
+ * Setting the state it already has does nothing, so a double tap can't subtract twice.
+ */
+export function markDose(d: Data, id: string, state: DoseState): { meds: Med[]; doses: Dose[] } {
+  const x = d.doses.find((y) => y.id === id);
+  if (!x || x.state === state) return { meds: [], doses: [] };
+  const m = d.meds.find((y) => y.id === x.medId);
+  const stock = tidy((m?.stock ?? 0) + x.used); // give back what an earlier mark used
+  const used = state === 'taken' && m ? Math.min(stock, x.units) : 0;
+  return {
+    doses: [{ ...x, state, used }],
+    meds: m && used !== x.used ? [{ ...m, stock: tidy(stock - used) }] : [],
+  };
+}
+
+export const byTime = (a: Dose, b: Dose) => (a.date + a.time + a.name).localeCompare(b.date + b.time + b.name);
+export const dosesOn = (d: Data, date: string) => d.doses.filter((x) => x.date === date).sort(byTime);
+
+/* ---------- refills ---------- */
+
+const HORIZON = 730;
+
+/**
+ * The day to have a refill by: the day before the first dose that stock can't cover.
+ * Counts down over the real schedule, starting with today's doses that aren't marked yet.
+ * Null means there's enough for two years.
+ */
+export function refillBy(d: Data, m: Med, today: string): string | null {
+  let left = m.stock;
+  for (const x of dosesOn(d, today)) {
+    if (x.medId !== m.id || x.state !== 'unmarked') continue;
+    left = tidy(left - x.units);
+    if (left < 0) return today;
+  }
+  for (let i = 1; i <= HORIZON; i++) {
+    const date = addDays(today, i);
+    if (!isDue(m, date)) continue;
+    left = tidy(left - m.dose * m.schedule.times.length);
+    if (left < 0) return addDays(date, -1);
+  }
+  return null;
+}
+export const isLow = (m: Med) => m.stock <= m.lowAt;
+
+/* ---------- check-ins ---------- */
+
+export const promptsOn = (d: Data, date: string) =>
+  d.prompts.filter((p) => p.from <= date && (!p.until || date < p.until)).sort((a, b) => a.order - b.order);
+
+export function checkInCount(d: Data, date: string) {
+  const asked = promptsOn(d, date), a = d.checkins.find((c) => c.date === date)?.answers ?? {};
+  return { done: asked.filter((p) => a[p.id]?.length).length, of: asked.length };
+}
+
+/** Picking a single-choice answer again clears it. "None" clears the other symptoms, and they clear it. */
+export function answer(d: Data, date: string, p: Prompt, optionId: string): CheckIn {
+  const old = d.checkins.find((c) => c.date === date)?.answers ?? {};
+  const cur = old[p.id] ?? [], on = cur.includes(optionId), opt = p.options.find((o) => o.id === optionId);
+  let next: string[];
+  if (on) next = cur.filter((x) => x !== optionId);
+  else if (p.type === 'single' || opt?.none) next = [optionId];
+  else next = [...cur.filter((x) => !p.options.find((o) => o.id === x)?.none), optionId];
+  return { date, answers: { ...old, [p.id]: next } };
+}
+
+/* ---------- water ---------- */
+
+const OZ = 29.5735;
+export const fromMl = (ml: number, u: WaterUnit) => (u === 'ml' ? Math.round(ml) : u === 'L' ? Math.round(ml / 10) / 100 : Math.round((ml / OZ) * 10) / 10);
+export const toMl = (n: number, u: WaterUnit) => (u === 'ml' ? n : u === 'L' ? Math.round(n * 1000) : tidy(n * OZ));
+/** Bottles read best in ml below a litre and in L above it. */
+export const showMl = (ml: number, u: WaterUnit) =>
+  u === 'fl oz' ? `${fromMl(ml, u)} fl oz` : ml >= 1000 ? `${fromMl(ml, 'L')} L` : `${Math.round(ml)} ml`;
+export const waterOn = (d: Data, date: string) => d.water.find((w) => w.date === date)?.ml ?? 0;
+
+/* ---------- starting data ---------- */
+
+const opts = (...labels: string[]): Option[] =>
+  labels.map((label) => ({ id: label.toLowerCase().replace(/[^a-z]+/g, '-'), label, ...(label === 'None' ? { none: true } : {}) }));
+
+export const firstData = (today: string): Data => ({
+  meds: [], doses: [], checkins: [], water: [], entries: [],
+  prompts: [
+    { id: 'feel', text: 'How did you feel today?', type: 'single', faces: true, order: 0, from: '2000-01-01', options: opts('Great', 'Good', 'OK', 'Low', 'Rough') },
+    { id: 'energy', text: 'Energy level today?', type: 'single', order: 1, from: '2000-01-01', options: opts('Very low', 'Low', 'Moderate', 'High') },
+    { id: 'symptoms', text: 'Any symptoms today?', type: 'multi', order: 2, from: '2000-01-01', options: opts('None', 'Dizziness', 'Rapid heartbeat', 'Fatigue', 'Brain fog', 'Headache', 'Nausea') },
+  ],
+  settings: [{
+    id: 'main', name: '', started: today, waterUnit: 'L', goal: null, mainBottle: 'b1200',
+    bottles: [{ id: 'b500', ml: 500, name: '' }, { id: 'b1000', ml: 1000, name: '' }, { id: 'b1200', ml: 1200, name: '' }],
+  }],
+});
+
+/* ---------- backup files ---------- */
+
+export const SCHEMA = 1;
+export interface Backup { app: 'medlog'; schema: number; exported: string; data: Data }
+export const makeBackup = (d: Data, today: string): Backup => ({ app: 'medlog', schema: SCHEMA, exported: today, data: d });
+
+const isDate = (s: unknown) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(utc(s)) && addDays(s, 0) === s;
+const isTime = (s: unknown) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+const isNum = (n: unknown): n is number => typeof n === 'number' && isFinite(n) && n >= 0;
+const isStr = (s: unknown): s is string => typeof s === 'string';
+type Raw = Record<string, any>;
+const checks: Record<Table, (r: Raw) => boolean> = {
+  meds: (m) => isStr(m.id) && isStr(m.name) && isNum(m.dose) && m.dose > 0 && isStr(m.unit) && isNum(m.stock) && isNum(m.lowAt) && isDate(m.start) && isDate(m.through)
+    && Array.isArray(m.schedule?.times) && m.schedule.times.length > 0 && m.schedule.times.every(isTime)
+    && (m.schedule.type === 'daily'
+      || (m.schedule.type === 'weekdays' && Array.isArray(m.schedule.days) && m.schedule.days.length > 0 && m.schedule.days.every((x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 7))
+      || (m.schedule.type === 'interval' && Number.isInteger(m.schedule.every) && m.schedule.every > 0)),
+  doses: (x) => isStr(x.id) && isStr(x.medId) && isDate(x.date) && isTime(x.time) && isStr(x.name) && isNum(x.units) && isStr(x.unit) && isNum(x.used) && ['unmarked', 'taken', 'missed'].includes(x.state),
+  prompts: (p) => isStr(p.id) && isStr(p.text) && ['single', 'multi'].includes(p.type) && isNum(p.order) && isDate(p.from) && (p.until === undefined || isDate(p.until))
+    && Array.isArray(p.options) && p.options.every((o: Raw) => isStr(o?.id) && isStr(o?.label)),
+  checkins: (c) => isDate(c.date) && !!c.answers && typeof c.answers === 'object' && Object.values(c.answers).every((a) => Array.isArray(a) && a.every(isStr)),
+  water: (w) => isDate(w.date) && isNum(w.ml),
+  entries: (e) => isDate(e.date) && isStr(e.text),
+  settings: (s) => s.id === 'main' && isStr(s.name) && isDate(s.started) && ['ml', 'L', 'fl oz'].includes(s.waterUnit) && (s.goal === null || isNum(s.goal)) && isStr(s.mainBottle)
+    && Array.isArray(s.bottles) && s.bottles.every((b: Raw) => isStr(b?.id) && isNum(b?.ml) && isStr(b?.name)),
+};
+
+/** Reads a backup file, or throws a message she can act on. Nothing is changed until this passes. */
+export function readBackup(text: string): Backup {
+  let b: Raw;
+  try { b = JSON.parse(text); } catch { throw new Error("This file can't be read. Choose a MedLog backup file."); }
+  if (b?.app !== 'medlog' || !b.data) throw new Error("This isn't a MedLog backup file.");
+  if (!Number.isInteger(b.schema) || b.schema > SCHEMA) throw new Error('This backup is from a newer version of MedLog. Close the app, open it again to update, then retry.');
+  for (const t of TABLES) {
+    const rows = b.data[t];
+    const seen = new Set<string>();
+    if (!Array.isArray(rows) || !rows.every((r) => r && typeof r === 'object' && checks[t](r) && !seen.has(r[keyOf(t)]) && seen.add(r[keyOf(t)])))
+      throw new Error('This backup file is damaged, so nothing was changed.');
+  }
+  if (b.data.settings.length !== 1) throw new Error('This backup file is damaged, so nothing was changed.');
+  return b as Backup;
+}
+
+/**
+ * Adds what the backup has and this phone doesn't. Where both have something for the same item, the phone wins.
+ * An unmarked dose takes the backup's mark, without changing the stock count on the phone.
+ */
+export function mergeData(mine: Data, theirs: Data): Data {
+  const add = <T extends object>(t: Table, a: T[], b: T[], fill?: (x: T, y: T) => T): T[] => {
+    const k = keyOf(t) as keyof T, map = new Map(b.map((x) => [x[k], x]));
+    const kept = a.map((x) => { const y = map.get(x[k]); map.delete(x[k]); return y && fill ? fill(x, y) : x; });
+    return [...kept, ...map.values()];
+  };
+  const gone = new Set(mine.meds.filter((m) => m.removed).map((m) => m.id));
+  const newMeds = new Set(theirs.meds.map((m) => m.id).filter((id) => !mine.meds.some((m) => m.id === id)));
+  const a = mine.settings[0]!, b = theirs.settings[0]!;
+  return {
+    meds: add('meds', mine.meds, theirs.meds),
+    doses: add('doses', mine.doses, theirs.doses
+      .filter((x) => !(x.state === 'unmarked' && gone.has(x.medId)))
+      .map((x) => (newMeds.has(x.medId) ? x : { ...x, used: 0 })),
+      (x, y) => (x.state === 'unmarked' && y.state !== 'unmarked' ? { ...x, state: y.state, used: 0 } : x)),
+    prompts: add('prompts', mine.prompts, theirs.prompts),
+    checkins: add('checkins', mine.checkins, theirs.checkins, (x, y) => {
+      const answers = { ...y.answers };
+      for (const [k, v] of Object.entries(x.answers)) if (v.length || !answers[k]) answers[k] = v;
+      return { date: x.date, answers };
+    }),
+    water: add('water', mine.water, theirs.water, (x, y) => (x.ml ? x : y)),
+    entries: add('entries', mine.entries, theirs.entries, (x, y) => (x.text.trim() ? x : y)),
+    settings: [{ ...a, name: a.name || b.name, goal: a.goal ?? b.goal, started: a.started < b.started ? a.started : b.started }],
+  };
+}

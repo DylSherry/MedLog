@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import * as L from '../src/logic';
+
+const T = '2026-12-24'; // a Thursday
+const med = (o: Partial<L.Med> = {}): L.Med => ({
+  id: 'm', name: 'Iron', dose: 1, unit: 'tablet', stock: 30, lowAt: 7, start: T, through: L.addDays(T, -1),
+  schedule: { type: 'daily', times: ['08:00', '18:00'] }, ...o,
+});
+const data = (...meds: L.Med[]): L.Data => ({ ...L.firstData(T), meds });
+/** Applies a change the way the store does. */
+const apply = (d: L.Data, c: { meds?: L.Med[]; doses?: L.Dose[]; dropDoses?: string[] }): L.Data => {
+  const up = <X extends { id: string }>(a: X[], b: X[] = []) => [...a.filter((x) => !b.some((y) => y.id === x.id)), ...b];
+  return { ...d, meds: up(d.meds, c.meds), doses: up(d.doses.filter((x) => !c.dropDoses?.includes(x.id)), c.doses) };
+};
+const open = (d: L.Data, day = T) => apply(d, L.createDueDoses(d, day));
+
+describe('dates', () => {
+  it('crosses months, leap days and clock changes', () => {
+    expect(L.addDays('2028-02-28', 1)).toBe('2028-02-29');
+    expect(L.addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(L.daysBetween('2026-03-01', '2026-04-01')).toBe(31);
+    expect(L.weekStart(T)).toBe('2026-12-20');
+  });
+});
+
+describe('schedules', () => {
+  it('daily, weekdays and every X days', () => {
+    expect(L.isDue(med(), L.addDays(T, -1))).toBe(false);
+    const wd = med({ schedule: { type: 'weekdays', times: ['08:00'], days: [1, 3, 5] } });
+    expect(L.range(T, L.addDays(T, 6)).filter((x) => L.isDue(wd, x))).toEqual(['2026-12-25', '2026-12-28', '2026-12-30']);
+    const iv = med({ schedule: { type: 'interval', times: ['08:00'], every: 3 } });
+    expect(L.range(T, L.addDays(T, 9)).filter((x) => L.isDue(iv, x))).toEqual([T, '2026-12-27', '2026-12-30', '2027-01-02']);
+  });
+  it('creates missed-out days as unmarked, never missed, and only once', () => {
+    let d = open(data(med()));
+    d = open(d, L.addDays(T, 2));
+    expect(d.doses).toHaveLength(6);
+    expect(d.doses.every((x) => x.state === 'unmarked')).toBe(true);
+    expect(L.createDueDoses(d, L.addDays(T, 2)).doses).toEqual([]);
+    expect(L.createDueDoses(d, T).doses).toEqual([]); // clock moved back
+  });
+});
+
+describe('marking doses', () => {
+  const id = `m|${T}|08:00`;
+  it('taken lowers stock once, even on a double tap', () => {
+    let d = open(data(med({ dose: 2 })));
+    d = apply(d, L.markDose(d, id, 'taken'));
+    d = apply(d, L.markDose(d, id, 'taken'));
+    expect(d.meds[0]!.stock).toBe(28);
+  });
+  it('missed leaves stock alone', () => {
+    let d = open(data(med()));
+    d = apply(d, L.markDose(d, id, 'missed'));
+    expect(d.meds[0]!.stock).toBe(30);
+  });
+  it('changing or undoing a mark gives stock back exactly', () => {
+    let d = open(data(med()));
+    d = apply(d, L.markDose(d, id, 'taken'));
+    d = apply(d, L.markDose(d, id, 'missed'));
+    expect(d.meds[0]!.stock).toBe(30);
+    d = apply(d, L.markDose(d, id, 'taken'));
+    d = apply(d, L.markDose(d, id, 'unmarked'));
+    expect(d.meds[0]!.stock).toBe(30);
+  });
+  it('never goes below zero, and undo does not invent stock', () => {
+    let d = open(data(med({ stock: 1, dose: 2 })));
+    d = apply(d, L.markDose(d, id, 'taken'));
+    expect(d.meds[0]!.stock).toBe(0);
+    d = apply(d, L.markDose(d, id, 'unmarked'));
+    expect(d.meds[0]!.stock).toBe(1);
+  });
+  it('handles part tablets', () => {
+    let d = open(data(med({ stock: 0.3, dose: 0.1 })));
+    d = apply(d, L.markDose(d, id, 'taken'));
+    d = apply(d, L.markDose(d, `m|${T}|18:00`, 'taken'));
+    expect(d.meds[0]!.stock).toBe(0.1);
+  });
+  it('uses the dose size from when the dose was due', () => {
+    let d = open(data(med()));
+    d = apply(d, L.saveMed(d, { ...d.meds[0]!, dose: 3 }, L.addDays(T, 1), '07:00'));
+    d = apply(d, L.markDose(d, id, 'taken'));
+    expect(d.meds[0]!.stock).toBe(29);
+  });
+});
+
+describe('adding and editing medication', () => {
+  it('skips times that have already passed today', () => {
+    const r = L.saveMed(data(), med(), T, '15:00');
+    expect(r.doses.map((x) => x.time)).toEqual(['18:00']);
+    expect(r.meds[0]!.through).toBe(T);
+  });
+  it('keeps a due dose when something else is edited', () => {
+    const d = open(data(med()));
+    const r = L.saveMed(d, { ...d.meds[0]!, stock: 50 }, T, '15:00');
+    expect(r.doses.map((x) => x.time)).toEqual(['08:00', '18:00']);
+    expect(r.dropDoses).toEqual([]);
+  });
+  it('does not ask for a taken dose again when its time changes', () => {
+    let d = open(data(med()));
+    d = apply(d, L.markDose(d, `m|${T}|08:00`, 'taken'));
+    d = apply(d, L.saveMed(d, { ...d.meds[0]!, schedule: { type: 'daily', times: ['09:00', '18:00'] } }, T, '08:30'));
+    expect(L.dosesOn(d, T).map((x) => [x.time, x.state])).toEqual([['08:00', 'taken'], ['18:00', 'unmarked']]);
+  });
+  it('moves an unmarked dose to its new time', () => {
+    let d = open(data(med()));
+    d = apply(d, L.saveMed(d, { ...d.meds[0]!, schedule: { type: 'daily', times: ['08:00', '20:00'] } }, T, '10:00'));
+    expect(L.dosesOn(d, T).map((x) => x.time)).toEqual(['08:00', '20:00']);
+  });
+  it('removing keeps marked history', () => {
+    let d = open(data(med()));
+    d = apply(d, L.markDose(d, `m|${T}|08:00`, 'taken'));
+    d = open(apply(d, L.removeMed(d, 'm')), L.addDays(T, 3));
+    expect(d.doses.map((x) => x.time)).toEqual(['08:00']);
+  });
+});
+
+describe('refill date', () => {
+  it('matches a simple countdown', () => {
+    const once = med({ stock: 6, schedule: { type: 'daily', times: ['08:00'] } });
+    let d = open(data({ ...once, stock: 7 }));
+    d = apply(d, L.markDose(d, `m|${T}|08:00`, 'taken')); // 6 left after today's
+    expect(L.refillBy(d, d.meds[0]!, T)).toBe('2026-12-30');
+  });
+  it('counts today, weekdays and intervals', () => {
+    let d = open(data(med({ stock: 3 })));
+    expect(L.refillBy(d, d.meds[0]!, T)).toBe(T); // 2 today, 1 tomorrow, short by one tomorrow
+    const wk = med({ stock: 2, schedule: { type: 'weekdays', times: ['08:00'], days: [1] } });
+    d = open(data(wk));
+    expect(L.refillBy(d, d.meds[0]!, T)).toBe('2027-01-10'); // Mondays 28 Dec and 4 Jan covered
+    d = open(data(med({ stock: 0 })));
+    expect(L.refillBy(d, d.meds[0]!, T)).toBe(T);
+    d = open(data(med({ stock: 1e5 })));
+    expect(L.refillBy(d, d.meds[0]!, T)).toBeNull();
+  });
+  it('moves later when a dose is missed', () => {
+    let d = open(data(med({ stock: 10 })));
+    const a = L.refillBy(d, d.meds[0]!, T);
+    d = apply(d, L.markDose(d, `m|${T}|08:00`, 'missed'));
+    d = apply(d, L.markDose(d, `m|${T}|18:00`, 'missed'));
+    expect(L.refillBy(d, d.meds[0]!, T)! > a!).toBe(true);
+  });
+});
+
+describe('check-ins', () => {
+  it('None clears other symptoms and they clear None', () => {
+    const d = L.firstData(T), p = d.prompts[2]!;
+    const pick = (o: string) => { d.checkins = [L.answer(d, T, p, o)]; return d.checkins[0]!.answers.symptoms; };
+    pick('fatigue');
+    expect(pick('headache')).toEqual(['fatigue', 'headache']);
+    expect(pick('none')).toEqual(['none']);
+    expect(pick('nausea')).toEqual(['nausea']);
+    expect(L.checkInCount(d, T)).toEqual({ done: 1, of: 3 });
+    expect(pick('nausea')).toEqual([]);
+    expect(L.checkInCount(d, T).done).toBe(0);
+  });
+  it('changing the questions does not change past ticks', () => {
+    const d = L.firstData(T);
+    d.prompts[1]!.until = T;
+    d.prompts.push({ id: 'new', text: 'Slept well?', type: 'single', order: 3, from: T, options: [] });
+    expect(L.promptsOn(d, L.addDays(T, -1)).map((p) => p.id)).toEqual(['feel', 'energy', 'symptoms']);
+    expect(L.promptsOn(d, T).map((p) => p.id)).toEqual(['feel', 'symptoms', 'new']);
+  });
+});
+
+describe('water', () => {
+  it('starts with the 1.2 L bottle as the main one and no goal', () => {
+    const s = L.firstData(T).settings[0]!;
+    expect(s.bottles.map((b) => L.showMl(b.ml, 'L'))).toEqual(['500 ml', '1 L', '1.2 L']);
+    expect(s.bottles.find((b) => b.id === s.mainBottle)!.ml).toBe(1200);
+    expect(s.goal).toBeNull();
+    expect(L.toMl(1.2, 'L')).toBe(1200);
+  });
+});
+
+describe('backup', () => {
+  const full = () => {
+    let d = open(data(med()));
+    d = apply(d, L.markDose(d, `m|${T}|08:00`, 'taken'));
+    return { ...d, water: [{ date: T, ml: 1200 }], entries: [{ date: T, text: 'Hello' }], checkins: [{ date: T, answers: { feel: ['good'] } }] };
+  };
+  it('comes back exactly the same', () => {
+    const d = full();
+    expect(L.readBackup(JSON.stringify(L.makeBackup(d, T))).data).toEqual(d);
+  });
+  it('rejects anything wrong', () => {
+    const bad = (f: (b: any) => void) => { const b: any = JSON.parse(JSON.stringify(L.makeBackup(full(), T))); f(b); return () => L.readBackup(JSON.stringify(b)); };
+    expect(() => L.readBackup('nope')).toThrow(/can't be read/);
+    expect(() => L.readBackup('null')).toThrow(/isn't a MedLog/);
+    expect(bad((b) => { b.app = 'x'; })).toThrow(/isn't a MedLog/);
+    expect(bad((b) => { b.schema = 99; })).toThrow(/newer version/);
+    expect(bad((b) => { b.data.meds[0].stock = 'lots'; })).toThrow(/damaged/);
+    expect(bad((b) => { b.data.meds[0].schedule = { type: 'interval', times: ['08:00'], every: 0 }; })).toThrow(/damaged/);
+    expect(bad((b) => { b.data.doses[0].date = '2026-02-31'; })).toThrow(/damaged/);
+    expect(bad((b) => { delete b.data.water; })).toThrow(/damaged/);
+    expect(bad((b) => { b.data.water.push(b.data.water[0]); })).toThrow(/damaged/);
+  });
+  it('merging with itself changes nothing', () => {
+    const d = full();
+    expect(L.mergeData(d, d)).toEqual(d);
+  });
+  it('merging into a fresh phone brings everything across', () => {
+    const d = full(), m = L.mergeData(L.firstData(T), d);
+    for (const t of ['meds', 'doses', 'water', 'entries', 'checkins'] as const) expect(m[t]).toEqual(d[t]);
+  });
+  it('merging keeps what is on the phone and never touches its stock', () => {
+    const old = full();
+    let now = apply(old, L.markDose(old, `m|${T}|18:00`, 'taken'));
+    now = { ...now, water: [{ date: T, ml: 2400 }], entries: [{ date: T, text: 'Newer' }] };
+    expect(L.mergeData(now, old)).toEqual(now);
+    const m = L.mergeData({ ...now, doses: now.doses.map((x) => ({ ...x, state: 'unmarked' as const, used: 0 })) }, now);
+    expect(m.doses.every((x) => x.state === 'taken' && x.used === 0)).toBe(true);
+    expect(m.meds[0]!.stock).toBe(28);
+  });
+});
