@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { calm } from './motion';
 import { type Dose, addDays, range, weekStart, weekday } from './logic';
 
 export const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -49,8 +50,31 @@ let ignoreUntil = 0;
 export const settle = () => { ignoreUntil = performance.now() + 400; };
 window.addEventListener('click', (e) => { if (performance.now() < ignoreUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
 
+/** Slides a picture of the closed sheet away. It's only a picture, so nothing in it can be tapped or read out. */
+function slideAway(sheet: HTMLElement) {
+  if (calm()) return;
+  const ghost = document.createElement('div'), copy = sheet.cloneNode(true) as HTMLElement, top = sheet.querySelector('.sheet-body')?.scrollTop ?? 0;
+  copy.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
+  copy.querySelectorAll('[name]').forEach((x) => x.removeAttribute('name'));
+  ghost.className = 'ghost';
+  ghost.inert = true;
+  ghost.setAttribute('aria-hidden', 'true');
+  const frame = document.createElement('div'); // the same class, so it looks exactly like the sheet did
+  frame.className = 'sheet';
+  frame.append(copy);
+  ghost.append(frame);
+  requestAnimationFrame(() => {
+    if (document.querySelector('dialog[open]')) return; // one sheet led straight to another
+    document.body.append(ghost);
+    const b = copy.querySelector('.sheet-body');
+    if (b) b.scrollTop = top;
+    setTimeout(() => ghost.remove(), 260);
+  });
+}
+
 export function Sheet({ title, onClose, children, action }: { title: string; onClose: () => void; children: ReactNode; action?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => { const s = ref.current!.firstElementChild as HTMLElement; return () => slideAway(s); }, []);
   useEffect(() => {
     const d = ref.current!;
     if (!d.open) d.showModal();

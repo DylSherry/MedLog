@@ -1,26 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { type Data, type Dose, addDays, addExtra, addOneOff, byTime, checkInCount, dosesOn, forgetOneOff, fromMl, isLow, lastTaken, markDose, markDoses, refillBy, removeExtra, waterOn } from './logic';
 import { backupLate, useLink } from './link';
+import { calm, useCount, useJust } from './motion';
 import { commit, getData } from './store';
 import { Field, Icon, Sheet, count, doseText, longDate, newId, num, settle, shortDate } from './ui';
 
 type Go = (tab: 'track' | 'pill') => void;
 const mark = (id: string, s: Dose['state']) => commit(markDose(getData(), id, s)).catch(() => {});
 
-function Ring({ value, of, label, f, color, onClick }: { value: string; of: string; label: string; f: number; color: string; onClick?: () => void }) {
+/** What each ring last showed today, so it moves from there. Empty when the app has just been opened. */
+let shown: { day: string; rings: Record<string, { n: number; f: number }> } = { day: '', rings: {} };
+export const refillRings = () => { shown = { day: '', rings: {} }; };
+
+function Ring({ n, fmt = String, of, label, f, color, i, day, onClick }: { n: number; fmt?: (n: number) => string; of: string; label: string; f: number; color: string; i: number; day: string; onClick?: () => void }) {
   const p = Math.max(0, Math.min(1, f));
+  // Opening the app fills the rings one after another. Coming back to Home moves only what has changed.
+  const [start] = useState(() => (shown.day === day ? shown.rings[label] : undefined));
+  const [fill, setFill] = useState(calm() ? p : start?.f ?? 0), [wait, setWait] = useState(start ? 150 : 120 + i * 110);
+  const count = useCount(n, { from: calm() ? n : start?.n ?? 0, ms: 850, wait });
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const was = shown.day === day ? shown.rings[label] : undefined;
+    if (shown.day !== day) shown = { day, rings: {} };
+    shown.rings[label] = { n, f: p };
+    setFull(!!was && was.f < 1 && p >= 1);
+    const r = requestAnimationFrame(() => setFill(p)), t = setTimeout(() => setWait(0), 1300);
+    return () => { cancelAnimationFrame(r); clearTimeout(t); };
+  }, [n, p]);
   return (
-    <button className="ring" onClick={onClick} aria-label={`${label}: ${value} ${of}`}>
-      <span className="dial">
-        <svg aria-hidden="true" viewBox="0 0 108 108"><circle cx="54" cy="54" r="43" /><circle cx="54" cy="54" r="43" style={{ stroke: color, strokeDasharray: `${p * 270.2} 270.2`, opacity: p ? 1 : 0 }} /></svg>
-        <span className="hub"><b>{value}</b><small>{of}</small></span>
+    <button className="ring" onClick={onClick} aria-label={`${label}: ${fmt(n)} ${of}`}>
+      <span className={`dial ${full ? 'full' : ''}`} style={{ '--ring': color } as CSSProperties}>
+        <svg aria-hidden="true" viewBox="0 0 108 108"><circle cx="54" cy="54" r="43" /><circle cx="54" cy="54" r="43" style={{ stroke: color, strokeDasharray: `${fill * 270.2} 270.2`, opacity: fill ? 1 : 0, transitionDelay: `${wait}ms` }} /></svg>
+        <span className="hub"><b>{count === n ? fmt(n) : fmt(n % 1 || n > 20 ? count : Math.round(count))}</b><small>{of}</small></span>
       </span>
       {label}
     </button>
   );
 }
 
-export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }: { d: Data; today: string; time: string; go: Go; toast: (t: string, undo?: () => void) => void; onSettings: () => void; onLink: () => void; onAddMed: () => void }) {
+export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onAddMed }: { d: Data; opens: number; today: string; time: string; go: Go; toast: (t: string, undo?: () => void) => void; onSettings: () => void; onLink: () => void; onAddMed: () => void }) {
   const link = useLink();
   const [last, setLast] = useState<{ id: string; state: Dose['state'] }[]>([]);
   const [pick, setPick] = useState<string | null>(null);
@@ -49,7 +67,8 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
   };
   const tap = (x: Dose, to: Dose['state']) => once(800, () => act(x, to));
   const tapLate = (x: Dose, to: Dose['state']) => once(350, () => mark(x.id, to));
-  const heroKey = group.length > 1 ? next!.time : next?.id ?? '', shownKey = useRef(heroKey);
+  const heroKey = group.length > 1 ? next!.time : next?.id ?? '', shownKey = useRef(heroKey), firstKey = useRef(heroKey);
+  const slide = heroKey === firstKey.current ? '' : 'slide', finished = useJust(doses.length > 0 && !next);
   useEffect(() => { if (shownKey.current !== heroKey) { shownKey.current = heroKey; lastTap.current = performance.now(); setOpen(false); settle(); } }, [heroKey]);
   const tapRow = (x: Dose, to: Dose['state']) => { if (performance.now() - lastTap.current >= 800) act(x, x.state === to ? 'unmarked' : to); };
   const takeAll = () => once(800, () => {
@@ -67,16 +86,16 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
         <button className="round" aria-label="Settings" onClick={onSettings}><Icon n="settings" /></button>
       </header>
 
-      <section className="rings" aria-label="Today at a glance">
-        <Ring label="Doses taken" value={String(taken)} of={`of ${doses.length}`} f={doses.length ? taken / doses.length : 0} color="var(--med)" />
-        <Ring label="Water" value={String(fromMl(ml, s.waterUnit))} of={s.goal ? `of ${fromMl(s.goal, s.waterUnit)} ${unit}` : unit} f={s.goal ? ml / s.goal : 0} color="var(--water)" onClick={() => go('track')} />
-        <Ring label="Check-in" value={String(c.done)} of={`of ${c.of}`} f={c.of ? c.done / c.of : 0} color="var(--mood)" onClick={() => go('track')} />
+      <section key={opens} className="rings" aria-label="Today at a glance">
+        <Ring i={0} day={today} label="Doses taken" n={taken} of={`of ${doses.length}`} f={doses.length ? taken / doses.length : 0} color="var(--med)" />
+        <Ring i={1} day={today} label="Water" n={ml} fmt={(n) => String(fromMl(n, s.waterUnit))} of={s.goal ? `of ${fromMl(s.goal, s.waterUnit)} ${unit}` : unit} f={s.goal ? ml / s.goal : 0} color="var(--water)" onClick={() => go('track')} />
+        <Ring i={2} day={today} label="Check-in" n={c.done} of={`of ${c.of}`} f={c.of ? c.done / c.of : 0} color="var(--mood)" onClick={() => go('track')} />
       </section>
 
       <section className="hero" aria-live="polite">
         <div className="capsule" aria-hidden="true" />
         {next && group.length > 1 ? (
-          <div key={heroKey} className="hero-in">
+          <div key={heroKey} className={`hero-in ${slide}`}>
             <div>
               <span className={`tag ${due ? 'due' : ''}`}>{due ? 'Due now' : 'Next up'}, {next.time}</span>
               <button className="fold" aria-expanded={open} aria-controls="group" onClick={() => setOpen(!open)}>
@@ -93,7 +112,7 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
             <button className="take" onClick={takeAll}><Icon n="tick" size={20} />{left.length === group.length ? `All ${group.length} taken` : left.length === 1 ? 'Last one taken' : `Other ${left.length} taken`}</button>
           </div>
         ) : next ? (
-          <div key={next.id} className="hero-in">
+          <div key={next.id} className={`hero-in ${slide}`}>
             <div>
               <span className={`tag ${due ? 'due' : ''}`}>{due ? 'Due now' : 'Next up'}, {next.time}</span>
               <h2>{next.name}</h2><p>Take {doseText(next)}</p>
@@ -109,7 +128,8 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
             <div className="row"><button className="take" onClick={onAddMed}><Icon n="plus" size={20} />Add medication</button></div>
           </div>
         ) : (
-          <div className="hero-in end">
+          <div className={`hero-in end ${slide}`}>
+            {doses.length > 0 && <span className={`seal ${finished ? 'draw' : ''}`}><Icon n="tick" size={26} /></span>}
             <h2>{doses.length ? "That's today's doses" : 'No doses today'}</h2>
             {doses.length > 0 && <p>{missed ? `${taken} taken, ${missed} missed` : `All ${taken} taken`}</p>}
           </div>
@@ -123,7 +143,7 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
               const now = left.includes(x), isDue = x.time <= time;
               return (
                 <li key={x.id}>
-                  <button className={`dose ${x.state} ${now ? 'now' : ''}`} onClick={() => setPick(x.id)}>
+                  <button className={`dose ${x.state} ${now ? 'now' : ''} ${last.some((l) => l.id === x.id) ? 'just' : ''}`} onClick={() => setPick(x.id)}>
                     <span className="node">{x.state === 'taken' ? <Icon n="tick" size={19} /> : x.state === 'missed' ? <Icon n="cross" size={16} /> : null}</span>
                     <span className="grow"><b>{x.name}</b><small>{doseText(x)}</small></span>
                     <span className="end"><b>{x.time}</b><small>{x.asNeeded ? 'As needed' : x.extra ? 'Extra' : x.state === 'taken' ? 'Taken' : x.state === 'missed' ? 'Missed' : isDue ? 'Due now' : now ? 'Next' : 'Later'}</small></span>

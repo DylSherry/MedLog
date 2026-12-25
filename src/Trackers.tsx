@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type Data, type Option, type Prompt, type Settings, answer, checkInCount, fromMl, promptsOn, showMl, toMl, waterOn } from './logic';
 import { commit, getData } from './store';
+import { useJust } from './motion';
 import { WaterMeter } from './WaterMeter';
 import { Face, Field, Icon, Seg, Sheet, Strip, longDate, newId, num } from './ui';
 
@@ -14,12 +15,14 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
   const s = d.settings[0]!, u = s.waterUnit, ml = waterOn(d, sel), c = checkInCount(d, sel);
   const answers = d.checkins.find((x) => x.date === sel)?.answers ?? {};
   const main = s.bottles.find((b) => b.id === s.mainBottle) ?? s.bottles[0], rest = s.bottles.filter((b) => b !== main);
+  const complete = useJust(c.of > 0 && c.done >= c.of, sel);
   const drink = (n: number) => {
     const day = sel;
     save({ water: [{ date: day, ml: waterOn(getData(), day) + n }] });
     toast(`Added ${showMl(n, u)}`, () => save({ water: [{ date: day, ml: Math.max(0, waterOn(getData(), day) - n) }] }));
   };
-  const pick = (p: Prompt, o: Option) => save({ checkins: [answer(getData(), sel, p, o.id)] });
+  const pick = (p: Prompt, o: Option) => { setTapped(p.id + sel); save({ checkins: [answer(getData(), sel, p, o.id)] }); };
+  const [tapped, setTapped] = useState('');
 
   return (
     <main>
@@ -27,7 +30,7 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
       <section className="block">
         <div className="title">
           <h2>{sel === today ? 'Today' : longDate(sel)}</h2>
-          <span className={`tag ${c.done >= c.of ? 'ok' : c.done || sel === today ? '' : 'low'}`}>{c.done >= c.of ? 'Complete' : c.done || sel === today ? `${c.done} of ${c.of} answered` : 'No check-in'}</span>
+          <span className={`tag ${complete ? 'won' : ''} ${c.done >= c.of ? 'ok' : c.done || sel === today ? '' : 'low'}`}>{c.done >= c.of ? <><Icon n="tick" size={15} />Complete</> : c.done || sel === today ? `${c.done} of ${c.of} answered` : 'No check-in'}</span>
         </div>
 
         <div className="card pad">
@@ -42,7 +45,7 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
           {promptsOn(d, sel).map((p) => {
             const a = answers[p.id] ?? [], list = p.options.filter((o) => !o.hidden || a.includes(o.id));
             return (
-              <fieldset key={p.id}>
+              <fieldset key={p.id} className={tapped === p.id + sel ? 'just' : ''}>
                 <legend>{p.text}</legend>
                 {hasFaces(p) && list.length === 5 ? (
                   <div className="faces">{list.map((o, i) => <button key={o.id} aria-pressed={a.includes(o.id)} onClick={() => pick(p, o)}><span><Face level={i} /></span>{o.label}</button>)}</div>

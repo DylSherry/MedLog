@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type Data, type Med, type Schedule, isLow, refillBy, removeMed, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
 import { commit, getData } from './store';
+import { useCount } from './motion';
 import { DAY, DAYS, Field, Icon, Seg, Sheet, count, newId, num, shortDate } from './ui';
 
 export const scheduleText = (s: Schedule) => {
@@ -27,7 +28,7 @@ export function Inventory({ d, today, time, adding, setAdding }: { d: Data; toda
                 <span className="grow"><b>{m.name}</b><small>{count(m.dose, m.unit)}. {scheduleText(m.schedule)}</small></span><Icon n="right" size={18} />
               </button>
               <div className="stock">
-                <span><span className="big">{m.stock}</span> <small>{count(m.stock, m.unit).replace(/^\S+ /, '')} left</small></span>
+                <span><Stock n={m.stock} /> <small>{count(m.stock, m.unit).replace(/^\S+ /, '')} left</small></span>
                 <button className="chip" onClick={() => setFill(m.id)}>+ Add stock</button>
               </div>
               <div className="stock foot"><span className="sub">{by === null ? 'Enough for over two years' : by <= today ? 'Refill needed now' : `Refill by ${shortDate(by)}${by.slice(0, 4) !== today.slice(0, 4) ? ` ${by.slice(0, 4)}` : ''}`}</span>{low && <span className="tag low">Running low</span>}</div>
@@ -39,6 +40,11 @@ export function Inventory({ d, today, time, adding, setAdding }: { d: Data; toda
       {refill && <Refill m={refill} onClose={() => setFill(null)} />}
     </main>
   );
+}
+
+function Stock({ n }: { n: number }) {
+  const now = useCount(n);
+  return <span className="big">{now === n ? n : Math.round(now)}</span>;
 }
 
 function Refill({ m, onClose }: { m: Med; onClose: () => void }) {

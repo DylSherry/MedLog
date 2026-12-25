@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react';
+import { type CSSProperties, type ReactNode, useMemo, useState } from 'react';
 import { type Data, type Dose, type Prompt, addDays, checkInCount, daysBetween, fromMl, oneOffTotals, promptsOn, range, showMl, weekday } from './logic';
 import { hasFaces } from './Trackers';
 import { DAY, Face, Icon, Seg, Sheet, count, doseText, longDate, month, shortDate } from './ui';
@@ -54,7 +54,7 @@ export function Overview({ d, today }: { d: Data; today: string }) {
         <Seg label="View" value={view} options={[['charts', 'Charts'], ['calendar', 'Calendar'], ['summary', 'Summary']]} onChange={setView} />
       </section>
 
-      {view === 'charts' && <section className="block">
+      {view === 'charts' && <section className="block" key={span === 'custom' ? 'custom' : span}>
         {show('doses') && <Panel title="Doses" sub={per} none={!every1.length && 'No doses in this time.'}>
           <Bars bars={doseBars} say={`${taken} taken, ${missed} missed`} />
           <Legend items={[['var(--med)', 'Taken'], ['var(--low)', 'Missed'], ['var(--rest)', 'Not marked'], ...(extras ? [['var(--extra)', 'Extra'] as [string, string]] : [])]} /></Panel>}
@@ -120,7 +120,7 @@ function Bars({ bars, goal, say }: { bars: Bar[]; goal?: number; say: string }) 
         let at = 0; const x = PAD + i * w + (w - bw) / 2, sum = b.parts.reduce((p, q) => p + q.v, 0);
         return (
           <g key={i}><clipPath id={`c${i}-${bars.length}-${say.length}`}><rect x={x} y={y(sum)} width={bw} height={H - y(sum) + 6} rx={Math.min(6, bw / 2)} /></clipPath>
-            <g clipPath={`url(#c${i}-${bars.length}-${say.length})`}>{b.parts.map((p, k) => { at += p.v; return p.v ? <rect key={k} x={x} y={y(at)} width={bw} height={y(at - p.v) - y(at)} style={{ fill: p.c }} /> : null; })}</g>
+            <g className="grow" style={{ '--d': `${i * Math.min(25, 300 / bars.length)}ms`, transformOrigin: `0 ${H}px` } as CSSProperties} clipPath={`url(#c${i}-${bars.length}-${say.length})`}>{b.parts.map((p, k) => { at += p.v; return p.v ? <rect key={k} x={x} y={y(at)} width={bw} height={y(at - p.v) - y(at)} style={{ fill: p.c }} /> : null; })}</g>
             {i % every(bars.length) === 0 && <text x={PAD + i * w + w / 2} y={H + 17} textAnchor="middle">{b.label}</text>}</g>
         );
       })}
@@ -137,8 +137,8 @@ function Levels({ p, groups, label, get }: { p: Prompt; groups: string[][]; labe
   return (
     <svg className="chart" viewBox={`0 0 ${W} ${H + 22}`} role="img" aria-label={`${p.text} ${pts.filter(Boolean).length} answers`}>
       {list.map((o, i) => <g key={o.id}><path className="grid" d={`M${left} ${12 + i * gap}H${W}`} /><text x={left - 8} y={16 + i * gap} textAnchor="end">{o.label.length > 15 ? o.label.slice(0, 14) + '…' : o.label}</text></g>)}
-      {pts.map((q, i) => { const r = pts[i - 1]; return q && r ? <path key={i} className="line" d={`M${r.x} ${r.y}L${q.x} ${q.y}`} /> : null; })}
-      {pts.map((q, i) => q && <circle key={i} className="dot" cx={q.x} cy={q.y} r={groups.length > 14 ? 3.500 : 5.500} />)}
+      {pts.map((q, i) => { const r = pts[i - 1]; return q && r ? <path key={i} className="line" pathLength={1} style={{ '--d': `${i * Math.min(40, 450 / pts.length)}ms` } as CSSProperties} d={`M${r.x} ${r.y}L${q.x} ${q.y}`} /> : null; })}
+      {pts.map((q, i) => q && <circle key={i} className="dot" style={{ '--d': `${i * Math.min(40, 450 / pts.length)}ms` } as CSSProperties} cx={q.x} cy={q.y} r={groups.length > 14 ? 3.500 : 5.500} />)}
       {groups.map((g, i) => i % every(groups.length) === 0 && <text key={i} x={left + i * w + w / 2} y={H + 17} textAnchor="middle">{label(g)}</text>)}
     </svg>
   );

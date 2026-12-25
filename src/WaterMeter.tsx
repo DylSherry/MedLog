@@ -1,28 +1,9 @@
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useState } from 'react';
 import { type WaterUnit, fromMl, showMl } from './logic';
+import { useCount } from './motion';
 import { Icon } from './ui';
 
 const BARS = 32, POUR = 650; // ms for the number and the bars to catch up
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** Counts from the old value to the new one, and always ends on exactly the new one. */
-function useCount(to: number) {
-  const [now, set] = useState(to), at = useRef(to);
-  useEffect(() => {
-    const from = at.current;
-    if (from === to) return;
-    const show = (n: number) => { at.current = n; set(n); };
-    if (calm()) { show(to); return; }
-    const t0 = performance.now();
-    let f = requestAnimationFrame(function step() {
-      const p = Math.min(1, (performance.now() - t0) / POUR);
-      show(p === 1 ? to : from + (to - from) * (1 - (1 - p) ** 3));
-      if (p < 1) f = requestAnimationFrame(step);
-    });
-    return () => cancelAnimationFrame(f);
-  }, [to]);
-  return now;
-}
 
 /** The day's water. Give it a key per day, so changing day shows that day's total without animating. */
 export function WaterMeter({ ml, goal, u, onGoal }: { ml: number; goal: number | null; u: WaterUnit; onGoal: () => void }) {
@@ -32,7 +13,7 @@ export function WaterMeter({ ml, goal, u, onGoal }: { ml: number; goal: number |
   const was = seen.ml === ml ? seen.was : seen.ml;
   const from = lit(was), to = lit(ml), n = Math.abs(to - from), gap = n ? Math.min(32, POUR / n) : 0;
   const won = !!goal && was < goal && ml >= goal;
-  const count = useCount(ml);
+  const count = useCount(ml, { ms: POUR });
   return (
     <>
       <div className="amount">
