@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type Data, type Option, type Prompt, type Settings, answer, checkInCount, fromMl, promptsOn, showMl, toMl, waterOn } from './logic';
 import { commit, getData } from './store';
+import { WaterMeter } from './WaterMeter';
 import { Face, Field, Icon, Seg, Sheet, Strip, longDate, newId, num } from './ui';
 
 export const shown = (p: Prompt) => p.options.filter((o) => !o.hidden);
@@ -19,7 +20,6 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
     toast(`Added ${showMl(n, u)}`, () => save({ water: [{ date: day, ml: Math.max(0, waterOn(getData(), day) - n) }] }));
   };
   const pick = (p: Prompt, o: Option) => save({ checkins: [answer(getData(), sel, p, o.id)] });
-  const lit = s.goal ? Math.min(32, Math.round((ml / s.goal) * 32)) : 0;
 
   return (
     <main>
@@ -32,9 +32,7 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
 
         <div className="card pad">
           <div className="title"><h3 className="quiet">Water</h3><button className="text quiet" onClick={() => setSheet('water')}>Edit</button></div>
-          <div className="amount"><span className="big">{fromMl(ml, u)} <small>{s.goal ? `of ${fromMl(s.goal, u)} ${u}` : u}</small></span>
-            {s.goal ? <span className="sub">{ml >= s.goal ? 'Goal reached' : `${showMl(s.goal - ml, u)} to go`}</span> : <button className="chip" onClick={() => setSheet('water')}>Set a goal</button>}</div>
-          {s.goal && <div className="ticks" aria-hidden="true">{Array.from({ length: 32 }, (_, i) => <i key={i} className={i < lit ? 'on' : ''} />)}</div>}
+          <WaterMeter key={`${sel} ${s.goal} ${u}`} ml={ml} goal={s.goal} u={u} onGoal={() => setSheet('water')} />
           {main && <button className="main" onClick={() => drink(main.ml)}><Icon n="plus" size={20} />{showMl(main.ml, u)}{main.name && <small>{main.name}</small>}</button>}
           {rest.length > 0 && <div className="bottles">{rest.map((b) => <button key={b.id} onClick={() => drink(b.ml)}><b>+ {showMl(b.ml, u)}</b>{b.name && <small>{b.name}</small>}</button>)}</div>}
         </div>
