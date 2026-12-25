@@ -34,4 +34,12 @@ git pull && docker compose up -d --build # update
 sudo tailscale funnel --https=8443 off   # take it off the internet
 ```
 
+If it doesn't come back after a reboot:
+
+```bash
+systemctl is-enabled docker tailscaled   # both should say enabled
+docker ps -a --filter name=medlog        # no row means something removed it, such as `docker compose down`
+docker compose up -d                     # start it again
+```
+
 Everything it stores is in `server/data`. Keep that folder: it holds the backups and the keys that reminders depend on.

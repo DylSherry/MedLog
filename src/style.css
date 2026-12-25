@@ -200,3 +200,4 @@ main.family{padding-bottom:calc(env(safe-area-inset-bottom) + 40px)}
 button.switch:disabled{opacity:.6}
 @media (max-width:350px){main{--gut:14px;padding-left:14px;padding-right:14px}.hub b{font-size:19px}nav button{font-size:10.5px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.address{overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { type Backup, type Data, makeBackup, readBackup } from './logic';
+import { AboutApp } from './AboutApp';
 import { ImportChoice } from './ImportChoice';
 import { useLink } from './link';
 import { type Locked, asLocked, unlock } from './locked';
@@ -14,7 +15,7 @@ export function SettingsSheet({ d, today, onClose, onColours, onLink, onFamily, 
   const [locked, setLocked] = useState<Locked | null>(null);
   const [pass, setPass] = useState('');
   const l = useLink();
-  const saveName = () => { if (name.trim() !== s.name) commit({ settings: [{ ...getData().settings[0]!, name: name.trim() }] }).catch(() => {}); };
+  const saveName = async () => { if (name.trim() !== s.name) await commit({ settings: [{ ...getData().settings[0]!, name: name.trim() }] }).catch(() => {}); };
   const close = () => { saveName(); onClose(); };
 
   const exportFile = async () => {
@@ -59,6 +60,7 @@ export function SettingsSheet({ d, today, onClose, onColours, onLink, onFamily, 
           <button className="main" disabled={!pass}>Open backup</button><button type="button" className="text wide" onClick={() => setLocked(null)}>Cancel</button></form>}
         {found && <ImportChoice found={found} onCancel={() => setFound(null)} onDone={() => { toast('Backup restored'); onClose(); }} />}
       </section>
+      <AboutApp before={saveName} toast={toast} />
       <small className="version">MedLog {__VERSION__}. Works offline.</small>
     </Sheet>
   );

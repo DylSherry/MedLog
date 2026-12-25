@@ -7,7 +7,10 @@ export default defineConfig({
   test: { include: ['tests/**/*.test.ts'] },
   base: './', // works at any address, including github.io/MedLog
   define: { __VERSION__: JSON.stringify(pkg.version) },
-  plugins: [react(), VitePWA({
+  plugins: [react(), {
+    // Says which version is online. It's left out of the offline files, so it's always fetched fresh.
+    name: 'version-file', generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: pkg.version }) }); },
+  }, VitePWA({
     registerType: 'prompt',
     includeAssets: ['apple-touch-icon.png', 'icon-192.png'],
     workbox: { globPatterns: ['**/*.{js,css,html,woff2,png}'], cleanupOutdatedCaches: true, importScripts: ['push.js'] },

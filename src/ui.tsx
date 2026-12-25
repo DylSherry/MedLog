@@ -28,6 +28,8 @@ const P: Record<string, ReactNode> = {
   dash: <path strokeWidth="2.800" d="M6 11h10" />,
   cross: <path strokeWidth="2.300" d="m6 6 10 10M16 6 6 16" />,
   plus: <path strokeWidth="2.200" d="M11 5v12M5 11h12" />,
+  share: <path strokeWidth="1.900" d="M11 13.500V3M7.500 6 11 2.500 14.500 6M7 9.500H5v9.500h12V9.500h-2" />,
+  refresh: <path strokeWidth="1.900" d="M17.500 9A7 7 0 1 0 18 12.500M18 4.500V9h-4.500" />,
   bag: <path d="M5 8h12l1 10.500a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM8 10.500V6.500a3 3 0 0 1 6 0v4" />,
   star: <path d="m11 3 2.500 5.100 5.600.8-4 4 .9 5.600-5-2.700-5 2.700.9-5.600-4-4 5.600-.8z" />,
   jar: <path d="M6 3h10v3.300H6zM7 6.500V8c-1.300.7-2 1.700-2 3.200V17a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-5.800c0-1.500-.7-2.500-2-3.200V6.500M5 12h12v4H5" />,

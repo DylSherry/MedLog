@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AboutApp } from './AboutApp';
 import { type View, alertsOff, alertsOn, cancelBought, join, leave, markBought, refresh, testAlert } from './family';
 import { canRemind } from './link';
 import { dateOf, timeOf } from './logic';
@@ -111,6 +112,7 @@ function FamilySettings({ view, onClose, onColours, toast }: { view: View; onClo
       {view.alerts && <button className="soft" disabled={busy} onClick={() => go(async () => { await testAlert(); toast('Lock your phone. A test comes in 5 seconds.'); })}>Send a test alert</button>}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="link" onClick={onColours}><span className="grow"><b>Colours</b><small>Change how MedLog looks</small></span><span className="peek" aria-hidden="true"><i /><i /><i /></span><Icon n="right" size={18} /></button>
+      <AboutApp toast={toast} />
       {sure ? <div className="confirm"><p>Leave the family view? The list goes from this phone. You'll need the code to join again.</p><div className="row"><button className="soft" onClick={() => setSure(false)}>Stay</button><button className="soft warn" onClick={() => go(leave)}>Leave</button></div></div>
         : <button className="text wide warn" onClick={() => setSure(true)}>Leave the family view</button>}
       <small className="version">MedLog {__VERSION__}</small>

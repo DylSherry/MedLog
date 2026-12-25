@@ -2,7 +2,7 @@ services:
   medlog:
     build: .
     container_name: medlog
-    restart: unless-stopped
+    restart: always # also comes back if a nightly job stops containers before a reboot
     init: true
     ports: ["127.0.0.1:8787:8787"] # only this Pi can reach it; Tailscale Funnel passes on the rest
     volumes: ["./data:/data"]
