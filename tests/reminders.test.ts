@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { type Data, type Med, addExtra, createDueDoses, firstData, makeBackup, markDose, readBackup } from '../src/logic';
+import { type Data, type Med, addExtra, addOneOff, createDueDoses, firstData, makeBackup, markDose, readBackup } from '../src/logic';
 import { asLocked, lock, newLock, unlock } from '../src/locked';
 import { readCode } from '../src/link';
 import { reminders } from '../src/reminders';
@@ -27,6 +27,10 @@ it('leaves out doses already marked, days off and removed medication', () => {
   const cyc = data(med({ schedule: { type: 'cycle', times: ['08:00'], on: 2, off: 1 } }));
   expect(reminders(cyc, T, now, false).slice(0, 3).map((x) => at(x.at))).toEqual(['25/12 08:00', '27/12 08:00', '28/12 08:00']);
   expect(reminders(data(med({ removed: true })), T, now, true)).toEqual([]);
+});
+it('as-needed doses never cause reminders', () => {
+  const d = data(med()), c = addOneOff(d, 'Painkiller', 1, 'tablet', T, '08:30', 'k');
+  expect(reminders({ ...d, doses: [...d.doses, ...c.doses], settings: c.settings }, T, now, true)).toEqual(reminders(d, T, now, true));
 });
 it('warns once, the morning after stock reaches its warning level', () => {
   const s = (m: Med, on = true) => reminders(data(m), T, now, on).filter((x) => x.kind === 'stock').map((x) => at(x.at));

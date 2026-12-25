@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { type Data, type Dose, addExtra, byTime, checkInCount, dosesOn, fromMl, isLow, markDose, markDoses, refillBy, removeExtra, waterOn } from './logic';
+import { type Data, type Dose, addDays, addExtra, addOneOff, byTime, checkInCount, dosesOn, forgetOneOff, fromMl, isLow, lastTaken, markDose, markDoses, refillBy, removeExtra, waterOn } from './logic';
 import { backupLate, useLink } from './link';
 import { commit, getData } from './store';
 import { Field, Icon, Sheet, count, doseText, longDate, newId, num, settle, shortDate } from './ui';
@@ -116,9 +116,8 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
         )}
       </section>
 
-      {(list.length > 0 || meds.length > 0) && (
         <section className="block">
-          <div className="title"><h2>Today's doses</h2><div className="row">{undo && <button className="text" onClick={() => { commit(markDoses(getData(), last)).catch(() => {}); setLast([]); }}>Undo</button>}{meds.length > 0 && <button className="chip line" onClick={() => setExtra(true)}>+ Extra dose</button>}</div></div>
+          <div className="title"><h2>Today's doses</h2><div className="row">{undo && <button className="text" onClick={() => { commit(markDoses(getData(), last)).catch(() => {}); setLast([]); }}>Undo</button>}<button className="chip line" onClick={() => setExtra(true)}>+ Log a dose</button></div></div>
           {list.length > 0 && <ol className="card doses">
             {list.map((x) => {
               const now = left.includes(x), isDue = x.time <= time;
@@ -127,14 +126,13 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
                   <button className={`dose ${x.state} ${now ? 'now' : ''}`} onClick={() => setPick(x.id)}>
                     <span className="node">{x.state === 'taken' ? <Icon n="tick" size={19} /> : x.state === 'missed' ? <Icon n="cross" size={16} /> : null}</span>
                     <span className="grow"><b>{x.name}</b><small>{doseText(x)}</small></span>
-                    <span className="end"><b>{x.time}</b><small>{x.extra ? 'Extra' : x.state === 'taken' ? 'Taken' : x.state === 'missed' ? 'Missed' : isDue ? 'Due now' : now ? 'Next' : 'Later'}</small></span>
+                    <span className="end"><b>{x.time}</b><small>{x.asNeeded ? 'As needed' : x.extra ? 'Extra' : x.state === 'taken' ? 'Taken' : x.state === 'missed' ? 'Missed' : isDue ? 'Due now' : now ? 'Next' : 'Later'}</small></span>
                   </button>
                 </li>
               );
             })}
           </ol>}
         </section>
-      )}
 
       {link && (link.problem || backupLate(link)) && (
         <button className="card notice" onClick={onLink}>
@@ -162,15 +160,15 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
 
       {chosen && (
         <Sheet title={chosen.name} onClose={() => setPick(null)}>
-          <p className="lead">{chosen.extra && 'Extra dose: '}{doseText(chosen)} at {chosen.time}</p>
-          {chosen.extra ? <button className="soft warn" onClick={() => { commit(removeExtra(getData(), chosen.id)).catch(() => {}); setPick(null); }}>Remove this extra dose</button> : <>
+          <p className="lead">{chosen.asNeeded ? 'As needed: ' : chosen.extra && 'Extra dose: '}{doseText(chosen)} at {chosen.time}</p>
+          {chosen.extra ? <button className="soft warn" onClick={() => { commit(removeExtra(getData(), chosen.id)).catch(() => {}); setPick(null); }}>Remove this dose</button> : <>
           <button className="main" disabled={chosen.state === 'taken'} onClick={() => { act(chosen, 'taken'); setPick(null); }}><Icon n="tick" size={20} />Taken</button>
           <button className="soft" disabled={chosen.state === 'missed'} onClick={() => { act(chosen, 'missed'); setPick(null); }}>Missed</button>
           {chosen.state !== 'unmarked' && <button className="text wide" onClick={() => { act(chosen, 'unmarked'); setPick(null); }}>Clear this mark</button>}</>}
         </Sheet>
       )}
 
-      {extra && <ExtraSheet d={d} today={today} time={time} onClose={() => setExtra(false)} toast={toast} />}
+      {extra && <LogSheet d={d} today={today} time={time} onClose={() => setExtra(false)} toast={toast} />}
 
       {late && (
         <Sheet title="Earlier doses" onClose={() => setLate(false)}>
@@ -188,30 +186,59 @@ export function Home({ d, today, time, go, toast, onSettings, onLink, onAddMed }
   );
 }
 
-function ExtraSheet({ d, today, time, onClose, toast }: { d: Data; today: string; time: string; onClose: () => void; toast: (t: string, undo?: () => void) => void }) {
+const UNITS = ['tablet', 'capsule', 'ml', 'drop', 'puff'];
+
+/** Logs a dose outside the schedule: an extra one from her inventory, or something taken as needed. */
+function LogSheet({ d, today, time, onClose, toast }: { d: Data; today: string; time: string; onClose: () => void; toast: (t: string, undo?: () => void) => void }) {
   const meds = d.meds.filter((m) => !m.removed).sort((a, b) => a.name.localeCompare(b.name));
-  const [id, setId] = useState(meds.length === 1 ? meds[0]!.id : '');
-  const [v, setV] = useState(meds.length === 1 ? String(meds[0]!.dose) : '');
+  const needed = [...(d.settings[0]!.oneOffs ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const [id, setId] = useState(meds.length || needed.length ? '' : 'new');
+  const [name, setName] = useState('');
+  const [unit, setUnit] = useState('tablet');
+  const [v, setV] = useState(id === 'new' ? '1' : '');
   const [date, setDate] = useState(today);
   const [at, setAt] = useState(time);
-  const m = meds.find((x) => x.id === id), n = num(v);
+  const [forget, setForget] = useState(false);
+  const typed = name.trim().toLowerCase(), isNew = id === 'new';
+  // If she types something that's in her inventory, use that, so her stock stays right.
+  const m = meds.find((x) => (isNew ? typed && x.name.toLowerCase() === typed : x.id === id));
+  const o = m ? undefined : needed.find((x) => (isNew ? typed && x.name.toLowerCase() === typed : x.id === id));
+  const label = o?.name ?? name.trim(), last = !m && label ? lastTaken(d, label) : undefined;
+  const chosen = !!m || !!o || (isNew && !!typed), u = m?.unit ?? unit, n = num(v);
   const future = date > today || (date === today && at > time);
-  const error = !m || !v.trim() ? '' : !(n > 0 && n <= 1e4) ? 'Check the amount.' : !date || !at ? 'Add the day and time.' : future ? "The time can't be in the future." : '';
+  const error = !chosen || !v.trim() ? '' : !(n > 0 && n <= 1e4) ? 'Check the amount.' : !u.trim() ? 'Add a unit, such as tablet.' : !date || !at ? 'Add the day and time.' : future ? "The time can't be in the future." : '';
+  const pick = (x: string, amount: number, to: string) => { setId(x); setV(String(amount)); setUnit(to); setForget(false); };
   const saved = useRef(false);
   const save = () => {
-    if (!m || !(n > 0) || error || saved.current) return;
+    if (!chosen || !(n > 0) || error || saved.current) return;
     saved.current = true;
-    const c = addExtra(getData(), m.id, n, date, at, newId()), dose = c.doses[0];
+    const before = getData(), c = m ? addExtra(before, m.id, n, date, at, newId()) : addOneOff(before, label, n, u, date, at, newId()), dose = c.doses[0];
     commit(c).catch(() => {});
-    if (dose) toast('Extra dose added', () => { commit(removeExtra(getData(), dose.id)).catch(() => {}); });
+    if (dose) toast(m ? 'Extra dose added' : `${dose.name} logged`, () => {
+      // Undoing a new name also takes it off the quick list.
+      const wasNew = !m && !before.settings[0]!.oneOffs?.some((x) => x.id === dose.medId);
+      commit({ ...removeExtra(getData(), dose.id), ...(wasNew ? forgetOneOff(getData(), dose.medId) : {}) }).catch(() => {});
+    });
     onClose();
   };
+  const ago = last && (last.date === today ? 'today' : last.date === addDays(today, -1) ? 'yesterday' : `on ${shortDate(last.date)}${last.date.slice(0, 4) === today.slice(0, 4) ? '' : ` ${last.date.slice(0, 4)}`}`);
   return (
-    <Sheet title="Add an extra dose" onClose={onClose} action={<>{error && <p className="error" role="alert">{error}</p>}<button className="main" disabled={!m || !(n > 0) || !!error} onClick={save}><Icon n="tick" size={20} />Taken</button></>}>
-      <p className="lead">For a dose you took outside your usual schedule. It comes off your stock.</p>
-      <fieldset className="rows"><legend>Medication</legend><div className="chips">{meds.map((x) => <button key={x.id} className="chip" aria-pressed={x.id === id} onClick={() => { setId(x.id); setV(String(x.dose)); }}>{x.name}</button>)}</div></fieldset>
-      {m && <Field label={`Amount (${count(2, m.unit).slice(2)})`} hint={n > m.stock ? `You only have ${count(m.stock, m.unit)} logged, so stock will go to 0.` : `You have ${count(m.stock, m.unit)} now.`}><input inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} /></Field>}
+    <Sheet title="Log a dose" onClose={onClose} action={<>{error && <p className="error" role="alert">{error}</p>}<button className="main" disabled={!chosen || !(n > 0) || !!error} onClick={save}><Icon n="tick" size={20} />Taken</button></>}>
+      {meds.length > 0 && <fieldset className="rows"><legend>Extra dose from your inventory</legend><div className="chips">{meds.map((x) => <button key={x.id} className="chip" aria-pressed={x.id === id} onClick={() => pick(x.id, x.dose, x.unit)}>{x.name}</button>)}</div></fieldset>}
+      <fieldset className="rows"><legend>As needed</legend>
+        <div className="chips">{needed.map((x) => <button key={x.id} className="chip" aria-pressed={x.id === id} onClick={() => pick(x.id, x.dose, x.unit)}>{x.name}</button>)}<button className="chip line" aria-pressed={isNew} onClick={() => pick('new', 1, 'tablet')}>+ Something else</button></div>
+        {isNew && <input aria-label="What did you take?" placeholder="What did you take?" maxLength={60} autoCapitalize="words" autoCorrect="off" value={name} onChange={(e) => setName(e.target.value)} />}
+        {isNew && m && <small>{m.name} is in your inventory, so this comes off its stock.</small>}
+        {last && <p className="last">Last taken <b>{ago} at {last.time}</b>, {doseText(last)}</p>}
+      </fieldset>
+      {chosen && <div className="rows">
+        <Field label={m ? `Amount (${count(2, m.unit).slice(2)})` : 'Amount'} hint={!m ? undefined : n > m.stock ? `You only have ${count(m.stock, m.unit)} logged, so stock will go to 0.` : `You have ${count(m.stock, m.unit)} now.`}><input inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} /></Field>
+        {!m && <><div className="chips" role="group" aria-label="Unit">{UNITS.map((x) => <button key={x} className="chip" aria-pressed={unit === x} onClick={() => setUnit(x)}>{x}</button>)}</div>
+          <input aria-label="Other unit" placeholder="Or type your own unit" maxLength={20} value={UNITS.includes(unit) ? '' : unit} onChange={(e) => setUnit(e.target.value.toLowerCase())} /></>}
+      </div>}
       <div className="two"><Field label="Day"><input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Time"><input type="time" value={at} onChange={(e) => setAt(e.target.value)} /></Field></div>
+      {o && !isNew && (forget ? <div className="confirm"><p>Take {o.name} off this list? Doses you've logged stay in your history.</p><div className="row"><button className="soft" onClick={() => setForget(false)}>Keep it</button><button className="soft warn" onClick={() => { commit(forgetOneOff(getData(), o.id)).catch(() => {}); setId(''); setV(''); setForget(false); }}>Remove</button></div></div>
+        : <button className="text wide" onClick={() => setForget(true)}>Remove {o.name} from this list</button>)}
     </Sheet>
   );
 }

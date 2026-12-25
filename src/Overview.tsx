@@ -1,5 +1,5 @@
 import { type ReactNode, useMemo, useState } from 'react';
-import { type Data, type Dose, type Prompt, addDays, checkInCount, daysBetween, fromMl, promptsOn, range, showMl, weekday } from './logic';
+import { type Data, type Dose, type Prompt, addDays, checkInCount, daysBetween, fromMl, oneOffTotals, promptsOn, range, showMl, weekday } from './logic';
 import { hasFaces } from './Trackers';
 import { DAY, Face, Icon, Seg, Sheet, count, doseText, longDate, month, shortDate } from './ui';
 
@@ -28,7 +28,7 @@ export function Overview({ d, today }: { d: Data; today: string }) {
   }, [d, a, b]);
   const s = d.settings[0]!, u = s.waterUnit;
   const prompts = d.prompts.filter((p) => days.some((y) => x.answers.get(y)?.[p.id]?.length)).sort((p, q) => p.order - q.order);
-  const every1 = days.flatMap((y) => x.doses.get(y) ?? []), all = every1.filter((y) => !y.extra), extras = every1.length - all.length, n = (k: Dose['state']) => all.filter((y) => y.state === k).length;
+  const logged = days.flatMap((y) => x.doses.get(y) ?? []), needed = oneOffTotals(logged), every1 = logged.filter((y) => !y.asNeeded), all = every1.filter((y) => !y.extra), extras = every1.length - all.length, n = (k: Dose['state']) => all.filter((y) => y.state === k).length;
   const taken = n('taken'), missed = n('missed'), unmarked = all.filter((y) => y.state === 'unmarked' && y.date < today).length;
   const drank = days.map((y) => x.water.get(y) ?? 0), wet = drank.filter(Boolean), total = drank.reduce((p, q) => p + q, 0);
   const full = days.filter((y) => { const c = checkInCount(d, y); return c.of && c.done >= c.of; }).length;
@@ -40,7 +40,7 @@ export function Overview({ d, today }: { d: Data; today: string }) {
   const label = (g: string[]) => (days.length <= 7 ? DAY[weekday(g[0]!)]! : shortDate(g[0]!));
   const per = step === 1 ? 'each day' : 'each week';
 
-  const doseBars: Bar[] = groups.map((g) => { const q = g.flatMap((y) => x.doses.get(y) ?? []), c = (k: string) => q.filter((y) => !y.extra && y.state === k).length; return { label: label(g), parts: [{ v: c('taken'), c: 'var(--med)' }, { v: c('missed'), c: 'var(--low)' }, { v: c('unmarked'), c: 'var(--rest)' }, { v: q.filter((y) => y.extra).length, c: 'var(--extra)' }] }; });
+  const doseBars: Bar[] = groups.map((g) => { const q = g.flatMap((y) => x.doses.get(y) ?? []), c = (k: string) => q.filter((y) => !y.extra && y.state === k).length; return { label: label(g), parts: [{ v: c('taken'), c: 'var(--med)' }, { v: c('missed'), c: 'var(--low)' }, { v: c('unmarked'), c: 'var(--rest)' }, { v: q.filter((y) => y.extra && !y.asNeeded).length, c: 'var(--extra)' }] }; });
   const waterBars: Bar[] = groups.map((g) => { const q = g.map((y) => x.water.get(y) ?? 0).filter(Boolean); return { label: label(g), parts: [{ v: q.length ? fromMl(q.reduce((p, r) => p + r, 0) / q.length, u) : 0, c: 'var(--water)' }] }; });
   const tally = (p: Prompt) => p.options.map((o) => ({ o, n: days.filter((y) => x.answers.get(y)?.[p.id]?.includes(o.id)).length })).filter((r) => r.n).sort((q, r) => r.n - q.n);
 
@@ -58,6 +58,7 @@ export function Overview({ d, today }: { d: Data; today: string }) {
         {show('doses') && <Panel title="Doses" sub={per} none={!every1.length && 'No doses in this time.'}>
           <Bars bars={doseBars} say={`${taken} taken, ${missed} missed`} />
           <Legend items={[['var(--med)', 'Taken'], ['var(--low)', 'Missed'], ['var(--rest)', 'Not marked'], ...(extras ? [['var(--extra)', 'Extra'] as [string, string]] : [])]} /></Panel>}
+        {show('doses') && needed.length > 0 && <Panel title="As needed" sub="times taken"><Counts color="var(--extra)" rows={needed.map((r) => [r.name, r.times])} /></Panel>}
         {show('mood') && (prompts.length ? prompts.map((p) => <Panel key={p.id} title={p.text} sub={p.type === 'multi' ? 'number of days' : per}>
           {p.type === 'single' ? <Levels p={p} groups={groups} label={label} get={(y) => x.answers.get(y)?.[p.id]?.[0]} /> : <Counts rows={tally(p).map((r) => [r.o.label, r.n])} />}</Panel>)
           : <Panel title="Symptoms and mood" none="No check-ins in this time." />)}
@@ -83,6 +84,7 @@ export function Overview({ d, today }: { d: Data; today: string }) {
 
       {view === 'summary' && <section className="block">
         {show('doses') && <Panel title="Doses" none={!every1.length && 'No doses in this time.'}><Stats rows={[['Taken', `${taken} of ${taken + missed + unmarked}`, `${pct(taken, taken + missed + unmarked)}%`], ['Missed', String(missed)], ['Not marked', String(unmarked)], ...(extras ? [['Extra doses', String(extras)] as [string, string]] : [])]} /></Panel>}
+        {show('doses') && needed.length > 0 && <Panel title="As needed"><Stats rows={needed.map((r) => [r.name, count(r.times, 'time'), `on ${count(r.days, 'day')}, last ${shortDate(r.last.date)}`])} /></Panel>}
         {show('mood') && <Panel title="Symptoms and mood" none={!prompts.length && 'No check-ins in this time.'}>
           <Stats rows={[['Complete check-ins', `${full} of ${count(days.length, 'day')}`], ...prompts.flatMap((p): [string, string, string?][] => {
             const t = tally(p).filter((r) => !r.o.none), none = tally(p).find((r) => r.o.none);
@@ -102,7 +104,7 @@ const Panel = ({ title, sub, none, children }: { title: string; sub?: string; no
 );
 const Legend = ({ items }: { items: [string, string][] }) => <ul className="legend">{items.map(([c, l]) => <li key={l}><i className={c === 'goal' ? 'goal' : ''} style={c === 'goal' ? undefined : { background: c }} />{l}</li>)}</ul>;
 const Stats = ({ rows }: { rows: [string, string, string?][] }) => <dl className="stats">{rows.map(([k, v, more], i) => <div key={i}><dt>{k}</dt><dd>{v}{more && <small>{more}</small>}</dd></div>)}</dl>;
-const Counts = ({ rows }: { rows: [string, number][] }) => { const top = Math.max(...rows.map((r) => r[1])); return <ul className="counts">{rows.map(([l, n]) => <li key={l}><span>{l}</span><i><b style={{ width: `${(n / top) * 100}%` }} /></i><b>{n}</b></li>)}</ul>; };
+const Counts = ({ rows, color }: { rows: [string, number][]; color?: string }) => { const top = Math.max(...rows.map((r) => r[1])); return <ul className="counts">{rows.map(([l, n]) => <li key={l}><span>{l}</span><i><b style={{ width: `${(n / top) * 100}%`, background: color }} /></i><b>{n}</b></li>)}</ul>; };
 
 const W = 310, H = 150, PAD = 34;
 const every = (n: number) => (n <= 7 ? 1 : Math.ceil(n / 5));
@@ -163,7 +165,7 @@ function DaySheet({ d, day, onClose }: { d: Data; day: string; onClose: () => vo
   const ml = d.water.find((w) => w.date === day)?.ml ?? 0, note = d.entries.find((e) => e.date === day)?.text.trim();
   return (
     <Sheet title={longDate(day)} onClose={onClose}>
-      <h3>Doses</h3>{doses.length ? <Stats rows={doses.map((x) => [`${x.time} ${x.name}`, x.extra ? 'Extra' : x.state === 'taken' ? 'Taken' : x.state === 'missed' ? 'Missed' : 'Not marked', doseText(x)])} /> : <p className="lead">No doses.</p>}
+      <h3>Doses</h3>{doses.length ? <Stats rows={doses.map((x) => [`${x.time} ${x.name}`, x.asNeeded ? 'As needed' : x.extra ? 'Extra' : x.state === 'taken' ? 'Taken' : x.state === 'missed' ? 'Missed' : 'Not marked', doseText(x)])} /> : <p className="lead">No doses.</p>}
       <h3>Symptoms and mood</h3><Stats rows={promptsOn(d, day).map((p) => [p.text, p.options.filter((o) => a[p.id]?.includes(o.id)).map((o) => o.label).join(', ') || 'Not answered'])} />
       <h3>Water</h3><p className="lead">{ml ? showMl(ml, d.settings[0]!.waterUnit) : 'None logged.'}</p>
       {note && <><h3>Logbook</h3><p className="lead note">{note}</p></>}

@@ -35,6 +35,7 @@ export interface Dose {
   state: DoseState;
   used: number; // units taken from stock, given back if the mark is undone
   extra?: boolean; // taken outside the schedule
+  asNeeded?: boolean; // something she isn't on a schedule for; always `extra` too, and never has stock
 }
 
 export interface Option { id: string; label: string; none?: boolean; hidden?: boolean }
@@ -51,6 +52,8 @@ export interface Prompt {
 export interface CheckIn { date: string; answers: Record<string, string[]> }
 export interface Water { date: string; ml: number }
 export interface Entry { date: string; text: string }
+/** Something she takes now and then, remembered so she can log it with one tap. */
+export interface OneOff { id: string; name: string; dose: number; unit: string }
 export type WaterUnit = 'ml' | 'L' | 'fl oz';
 export interface Bottle { id: string; ml: number; name: string }
 export interface Settings {
@@ -63,6 +66,7 @@ export interface Settings {
   mainBottle: string;
   lastExport?: string;
   theme?: Theme;
+  oneOffs?: OneOff[];
 }
 
 export interface Data {
@@ -204,6 +208,31 @@ export function removeExtra(d: Data, id: string): { meds: Med[]; dropDoses: stri
   return { meds: m ? [{ ...m, stock: tidy(m.stock + x!.used) }] : [], dropDoses: x ? [id] : [] };
 }
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Logs something taken as needed, and remembers its name, amount and unit. No stock, schedule or reminders. */
+export function addOneOff(d: Data, name: string, units: number, unit: string, date: string, time: string, key: string): { doses: Dose[]; settings: Settings[] } {
+  const s = d.settings[0]!, list = s.oneOffs ?? [], old = list.find((o) => sameName(o.name, name));
+  const o: OneOff = { id: old?.id ?? `need-${key}`, name: old?.name ?? name.trim(), dose: units, unit: unit.trim() };
+  return {
+    doses: [{ id: `${o.id}|${date}|${time}|extra-${key}`, medId: o.id, date, time, name: o.name, units, unit: o.unit, state: 'taken', used: 0, extra: true, asNeeded: true }],
+    settings: [{ ...s, oneOffs: old ? list.map((x) => (x === old ? o : x)) : [...list, o] }],
+  };
+}
+/** Takes a name off the quick list. Everything already logged stays. */
+export const forgetOneOff = (d: Data, id: string): { settings: Settings[] } => ({ settings: [{ ...d.settings[0]!, oneOffs: (d.settings[0]!.oneOffs ?? []).filter((o) => o.id !== id) }] });
+
+export const lastTaken = (d: Data, name: string): Dose | undefined =>
+  d.doses.filter((x) => x.asNeeded && sameName(x.name, name)).sort(byTime).at(-1);
+
+/** As-needed doses grouped by name, most often first. */
+export function oneOffTotals(doses: Dose[]): { name: string; times: number; days: number; last: Dose }[] {
+  const by = new Map<string, Dose[]>();
+  for (const x of doses) if (x.asNeeded) by.set(x.name.trim().toLowerCase(), [...(by.get(x.name.trim().toLowerCase()) ?? []), x]);
+  return [...by.values()].map((a) => { const last = [...a].sort(byTime).at(-1)!; return { name: last.name, times: a.length, days: new Set(a.map((x) => x.date)).size, last }; })
+    .sort((a, b) => b.times - a.times || a.name.localeCompare(b.name));
+}
+
 export const byTime = (a: Dose, b: Dose) => (a.date + a.time + a.name).localeCompare(b.date + b.time + b.name);
 export const dosesOn = (d: Data, date: string) => d.doses.filter((x) => x.date === date).sort(byTime);
 
@@ -301,14 +330,15 @@ const checks: Record<Table, (r: Raw) => boolean> = {
       || (m.schedule.type === 'weekdays' && Array.isArray(m.schedule.days) && m.schedule.days.length > 0 && m.schedule.days.every((x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 7))
       || (m.schedule.type === 'cycle' && [m.schedule.on, m.schedule.off].every((n: unknown) => Number.isInteger(n) && (n as number) > 0))
       || (m.schedule.type === 'interval' && Number.isInteger(m.schedule.every) && m.schedule.every > 0)),
-  doses: (x) => isStr(x.id) && isStr(x.medId) && isDate(x.date) && isTime(x.time) && isStr(x.name) && isNum(x.units) && isStr(x.unit) && isNum(x.used) && ['unmarked', 'taken', 'missed'].includes(x.state) && (x.extra === undefined || typeof x.extra === 'boolean'),
+  doses: (x) => isStr(x.id) && isStr(x.medId) && isDate(x.date) && isTime(x.time) && isStr(x.name) && isNum(x.units) && isStr(x.unit) && isNum(x.used) && ['unmarked', 'taken', 'missed'].includes(x.state) && (x.extra === undefined || typeof x.extra === 'boolean') && (x.asNeeded === undefined || (x.asNeeded === true && x.extra === true)),
   prompts: (p) => isStr(p.id) && isStr(p.text) && ['single', 'multi'].includes(p.type) && isNum(p.order) && isDate(p.from) && (p.until === undefined || isDate(p.until))
     && Array.isArray(p.options) && p.options.every((o: Raw) => isStr(o?.id) && isStr(o?.label)),
   checkins: (c) => isDate(c.date) && !!c.answers && typeof c.answers === 'object' && Object.values(c.answers).every((a) => Array.isArray(a) && a.every(isStr)),
   water: (w) => isDate(w.date) && isNum(w.ml),
   entries: (e) => isDate(e.date) && isStr(e.text),
   settings: (s) => s.id === 'main' && isStr(s.name) && isDate(s.started) && ['ml', 'L', 'fl oz'].includes(s.waterUnit) && (s.goal === null || isNum(s.goal)) && isStr(s.mainBottle)
-    && Array.isArray(s.bottles) && s.bottles.every((b: Raw) => isStr(b?.id) && isNum(b?.ml) && isStr(b?.name)),
+    && Array.isArray(s.bottles) && s.bottles.every((b: Raw) => isStr(b?.id) && isNum(b?.ml) && isStr(b?.name))
+    && (s.oneOffs === undefined || (Array.isArray(s.oneOffs) && s.oneOffs.every((o: Raw) => isStr(o?.id) && isStr(o?.name) && isNum(o?.dose) && isStr(o?.unit)))),
 };
 
 /** Reads a backup file, or throws a message she can act on. Nothing is changed until this passes. */
@@ -340,6 +370,7 @@ export function mergeData(mine: Data, theirs: Data): Data {
   const gone = new Set(mine.meds.filter((m) => m.removed).map((m) => m.id));
   const newMeds = new Set(theirs.meds.map((m) => m.id).filter((id) => !mine.meds.some((m) => m.id === id)));
   const a = mine.settings[0]!, b = theirs.settings[0]!;
+  const oneOffs = [...(a.oneOffs ?? []), ...(b.oneOffs ?? []).filter((o) => !a.oneOffs?.some((x) => x.id === o.id || sameName(x.name, o.name)))];
   return {
     meds: add('meds', mine.meds, theirs.meds),
     doses: add('doses', mine.doses, theirs.doses
@@ -354,6 +385,6 @@ export function mergeData(mine: Data, theirs: Data): Data {
     }),
     water: add('water', mine.water, theirs.water, (x, y) => (x.ml ? x : y)),
     entries: add('entries', mine.entries, theirs.entries, (x, y) => (x.text.trim() ? x : y)),
-    settings: [{ ...a, name: a.name || b.name, goal: a.goal ?? b.goal, started: a.started < b.started ? a.started : b.started }],
+    settings: [{ ...a, name: a.name || b.name, goal: a.goal ?? b.goal, started: a.started < b.started ? a.started : b.started, ...(oneOffs.length ? { oneOffs } : {}) }],
   };
 }

@@ -285,3 +285,52 @@ describe('older backups', () => {
     expect(() => L.readBackup(JSON.stringify(bad))).toThrow(/damaged/);
   });
 });
+
+describe('as-needed doses', () => {
+  const take = (d: L.Data, name: string, date: string, time: string, key: string, units = 2) => {
+    const c = L.addOneOff(d, name, units, 'tablet', date, time, key);
+    return { ...apply(d, c), settings: c.settings };
+  };
+  it('never touch stock, the schedule or the day\'s scheduled doses', () => {
+    let d = open(data(med()));
+    const meds = d.meds;
+    d = take(d, ' Painkiller ', T, '09:10', 'a');
+    expect(d.meds).toEqual(meds);
+    expect(L.dosesOn(d, T).filter((x) => !x.extra)).toHaveLength(2);
+    expect(d.doses.find((x) => x.asNeeded)).toMatchObject({ name: 'Painkiller', state: 'taken', extra: true, used: 0 });
+    expect(L.createDueDoses(d, L.addDays(T, 1)).doses.every((x) => x.name === 'Iron')).toBe(true);
+  });
+  it('are remembered once, whatever the capitals, with the latest amount', () => {
+    let d = take(open(data(med())), 'Painkiller', T, '09:10', 'a');
+    d = take(d, 'painkiller', T, '15:00', 'b', 1);
+    expect(d.settings[0]!.oneOffs).toEqual([{ id: 'need-a', name: 'Painkiller', dose: 1, unit: 'tablet' }]);
+  });
+  it('show the latest time taken, even when logged out of order or after leaving the list', () => {
+    let d = take(open(data(med())), 'Painkiller', T, '09:10', 'a');
+    d = take(d, 'Painkiller', L.addDays(T, -1), '22:00', 'b');
+    d = { ...d, settings: L.forgetOneOff(d, 'need-a').settings };
+    expect(d.settings[0]!.oneOffs).toEqual([]);
+    expect(L.lastTaken(d, 'PAINKILLER')).toMatchObject({ date: T, time: '09:10' });
+    expect(L.lastTaken(d, 'Iron')).toBeUndefined();
+    d = take(d, 'Painkiller', T, '12:00', 'c');
+    expect(L.oneOffTotals(d.doses)).toMatchObject([{ name: 'Painkiller', times: 3, days: 2, last: { time: '12:00' } }]);
+  });
+  it('can be removed, and change nothing else', () => {
+    const d = open(data(med())), e = take(d, 'Painkiller', T, '09:10', 'a');
+    const back = apply(e, L.removeExtra(e, e.doses.find((x) => x.asNeeded)!.id));
+    expect(back.doses).toEqual(d.doses);
+    expect(back.meds).toEqual(d.meds);
+  });
+  it('survive a backup and a merge without doubling up', () => {
+    const d = take(open(data(med())), 'Painkiller', T, '09:10', 'a');
+    expect(L.readBackup(JSON.stringify(L.makeBackup(d, T))).data).toEqual(d);
+    expect(L.mergeData(d, d)).toEqual(d);
+    const other = take(L.firstData(T), 'painkiller', T, '20:00', 'z'), m = L.mergeData(other, d);
+    expect(m.settings[0]!.oneOffs).toHaveLength(1);
+    expect(m.doses.filter((x) => x.asNeeded)).toHaveLength(2);
+    expect(L.mergeData(L.firstData(T), d).settings[0]!.oneOffs).toHaveLength(1);
+    const bad: any = JSON.parse(JSON.stringify(L.makeBackup(d, T)));
+    bad.data.settings[0].oneOffs = [{ name: 1 }];
+    expect(() => L.readBackup(JSON.stringify(bad))).toThrow(/damaged/);
+  });
+});
