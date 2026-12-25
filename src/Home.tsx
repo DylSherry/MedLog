@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { type Data, type Dose, addDays, addExtra, addOneOff, byTime, checkInCount, dosesOn, forgetOneOff, fromMl, isLow, lastTaken, markDose, markDoses, refillBy, removeExtra, waterOn } from './logic';
-import { backupLate, useLink } from './link';
+import { backupLate, settleBought, useBought, useLink } from './link';
 import { calm, useCount, useJust } from './motion';
 import { commit, getData } from './store';
 import { Field, Icon, Sheet, count, doseText, longDate, newId, num, settle, shortDate } from './ui';
@@ -39,7 +39,8 @@ function Ring({ n, fmt = String, of, label, f, color, i, day, onClick }: { n: nu
 }
 
 export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onAddMed }: { d: Data; opens: number; today: string; time: string; go: Go; toast: (t: string, undo?: () => void) => void; onSettings: () => void; onLink: () => void; onAddMed: () => void }) {
-  const link = useLink();
+  const link = useLink(), bought = useBought();
+  const [shop, setShop] = useState(false);
   const [last, setLast] = useState<{ id: string; state: Dose['state'] }[]>([]);
   const [pick, setPick] = useState<string | null>(null);
   const [late, setLate] = useState(false);
@@ -136,6 +137,13 @@ export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onA
         )}
       </section>
 
+      {bought.length > 0 && (
+        <button className="card notice" onClick={() => setShop(true)}>
+          <span className="badge good"><Icon n="bag" /></span>
+          <span className="grow"><b>{bought.length === 1 ? `${bought[0]!.name} was bought` : `${bought.length} medicines were bought`}</b><small>Tap to add to your stock</small></span><Icon n="right" size={18} />
+        </button>
+      )}
+
         <section className="block">
           <div className="title"><h2>Today's doses</h2><div className="row">{undo && <button className="text" onClick={() => { commit(markDoses(getData(), last)).catch(() => {}); setLast([]); }}>Undo</button>}<button className="chip line" onClick={() => setExtra(true)}>+ Log a dose</button></div></div>
           {list.length > 0 && <ol className="card doses">
@@ -188,6 +196,7 @@ export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onA
         </Sheet>
       )}
 
+      {shop && <BoughtSheet d={d} onClose={() => setShop(false)} toast={toast} />}
       {extra && <LogSheet d={d} today={today} time={time} onClose={() => setExtra(false)} toast={toast} />}
 
       {late && (
@@ -259,6 +268,33 @@ function LogSheet({ d, today, time, onClose, toast }: { d: Data; today: string; 
       <div className="two"><Field label="Day"><input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Time"><input type="time" value={at} onChange={(e) => setAt(e.target.value)} /></Field></div>
       {o && !isNew && (forget ? <div className="confirm"><p>Take {o.name} off this list? Doses you've logged stay in your history.</p><div className="row"><button className="soft" onClick={() => setForget(false)}>Keep it</button><button className="soft warn" onClick={() => { commit(forgetOneOff(getData(), o.id)).catch(() => {}); setId(''); setV(''); setForget(false); }}>Remove</button></div></div>
         : <button className="text wide" onClick={() => setForget(true)}>Remove {o.name} from this list</button>)}
+    </Sheet>
+  );
+}
+
+function BoughtSheet({ d, onClose, toast }: { d: Data; onClose: () => void; toast: (t: string) => void }) {
+  const bought = useBought(), [edits, setEdits] = useState<Record<string, string>>({});
+  const settle = (b: (typeof bought)[number], n: number | null) => {
+    settleBought(b, n).catch(() => {});
+    if (n) toast(`${count(n, b.unit)} added to ${b.name}`);
+    if (bought.length <= 1) onClose();
+  };
+  return (
+    <Sheet title="Bought for you" onClose={onClose}>
+      <p className="lead">Check the amount against what you were given, then add it to your stock.</p>
+      {bought.map((b) => {
+        const m = d.meds.find((x) => x.id === b.medId && !x.removed), v = edits[b.id] ?? String(b.n), n = num(v), ok = n > 0 && n <= 1e5;
+        return (
+          <section className="rows group" key={b.id}>
+            <h3>{b.name}</h3>
+            {m ? <>
+              <Field label={`Amount (${count(2, m.unit).slice(2)})`} hint={ok ? `You'll have ${count(Math.round((m.stock + n) * 1000) / 1000, m.unit)}.` : 'Check the amount.'}><input inputMode="decimal" value={v} onChange={(e) => setEdits({ ...edits, [b.id]: e.target.value })} /></Field>
+              <button className="main" disabled={!ok} onClick={() => settle(b, n)}><Icon n="plus" size={20} />Add to stock</button>
+            </> : <p className="lead">This isn't in your inventory any more.</p>}
+            <button className="text wide" onClick={() => settle(b, null)}>Clear without adding</button>
+          </section>
+        );
+      })}
     </Sheet>
   );
 }

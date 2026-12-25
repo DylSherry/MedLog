@@ -27,19 +27,19 @@ function Swatches<T extends Backdrop>({ label, hint, value, options, onChange }:
   );
 }
 
-export function ThemeSheet({ onClose }: { onClose: () => void }) {
+export function ThemeSheet({ onClose, simple }: { onClose: () => void; simple?: boolean }) {
   const t = readTheme(useData().settings[0]!.theme), all = Object.keys(COLOURS) as Colour[];
   return (
     <Sheet title="Colours" onClose={onClose}>
       <section className="rows">
         <h3>Mixes</h3>
-        <div className="mixes">{MIXES.map(([name, m]) => <button key={name} aria-pressed={sameTheme(m, t)} onClick={() => set(m)}><Preview t={m} /><b>{name}</b></button>)}</div>
+        <div className="mixes">{MIXES.filter(([, m]) => !simple || !m.each).map(([name, m]) => <button key={name} aria-pressed={sameTheme(m, t)} onClick={() => set(m)}><Preview t={m} /><b>{name}</b></button>)}</div>
       </section>
       <section className="rows make">
         <h3>Make your own</h3>
-        <button className="switch" role="switch" aria-checked={!!t.each} onClick={() => set({ ...t, each: !t.each })}>
+        {!simple && <button className="switch" role="switch" aria-checked={!!t.each} onClick={() => set({ ...t, each: !t.each })}>
           <span className="grow"><b>A different colour for each section</b><small>Home, Logbook, Trackers, Inventory and Overview</small></span><i />
-        </button>
+        </button>}
         {!t.each && <>
           <Swatches label="Main colour" hint="Your next dose and the big buttons" value={t.main} options={all} onChange={(main) => set({ ...t, main })} />
           <Swatches label="Accent" hint="The menu, tags and anything you've picked" value={t.accent} options={all} onChange={(accent) => set({ ...t, accent })} />

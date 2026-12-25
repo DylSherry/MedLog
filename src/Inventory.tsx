@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type Data, type Med, type Schedule, isLow, refillBy, removeMed, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
 import { commit, getData } from './store';
+import { useLink } from './link';
 import { useCount } from './motion';
 import { DAY, DAYS, Field, Icon, Seg, Sheet, count, newId, num, shortDate } from './ui';
 
@@ -75,6 +76,8 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const [on, setOn] = useState(s?.type === 'cycle' ? String(s.on) : '2');
   const [off, setOff] = useState(s?.type === 'cycle' ? String(s.off) : '1');
   const [start, setStart] = useState(med?.start ?? today);
+  const [hidden, setHidden] = useState(!!med?.hidden);
+  const sharing = !!useLink()?.family;
   const [sure, setSure] = useState(false);
   const [tried, setTried] = useState(false);
 
@@ -95,7 +98,7 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
     const now = med && getData().meds.find((x) => x.id === med.id);
     // If a dose was marked while this form was open, keep that change unless she typed a new stock count.
     const left = now && stock === String(med.stock) ? now.stock : tidy(n.stock);
-    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: tidy(n.low), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today }, today, time)).catch(() => {});
+    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: tidy(n.low), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today, ...(hidden ? { hidden: true } : {}) }, today, time)).catch(() => {});
     onClose();
   };
   return (
@@ -125,6 +128,7 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
         {passed.length > 0 && <small>{passed.join(' and ')} has already passed, so tracking starts with the next dose.</small>}
       </fieldset>
       <Field label="Warn me when I'm down to" hint={`${count(isNaN(n.low) ? 0 : n.low, unit || 'unit')} left`}><input inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
+      {sharing && <button className="switch" role="switch" aria-checked={!hidden} onClick={() => setHidden(!hidden)}><span className="grow"><b>Show in the family view</b><small>{hidden ? 'Only you can see this one' : 'Family can see its name, stock and doses'}</small></span><i /></button>}
       {med && (sure ? (
         <div className="confirm"><p>Remove {med.name}? Doses you've marked stay in your history. Unmarked ones are deleted.</p><div className="row"><button className="soft" onClick={() => setSure(false)}>Keep it</button><button className="soft warn" onClick={() => { commit(removeMed(getData(), med.id)).catch(() => {}); onClose(); }}>Remove</button></div></div>
       ) : <button className="text wide warn" onClick={() => setSure(true)}>Remove this medication</button>)}

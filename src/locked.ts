@@ -27,3 +27,16 @@ export async function unlock(f: Locked, by: string | Lock): Promise<string> {
 export function asLocked(text: string): Locked | null {
   try { const x = JSON.parse(text); return x?.app === 'medlog-locked' && typeof x.data === 'string' && typeof x.iv === 'string' && typeof x.salt === 'string' ? x : null; } catch { return null; }
 }
+
+/* ---------- the family list: locked with a random key that only travels inside the family code ---------- */
+
+export interface Sealed { iv: string; data: string }
+export const newShareKey = () => b64(crypto.getRandomValues(new Uint8Array(32)));
+const shareKey = (k: string) => crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['encrypt', 'decrypt']);
+export async function seal(x: unknown, key: string): Promise<Sealed> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return { iv: b64(iv), data: b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await shareKey(key), new TextEncoder().encode(JSON.stringify(x))))) };
+}
+export async function unseal(s: Sealed, key: string): Promise<unknown> {
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(s.iv) }, await shareKey(key), unb64(s.data))));
+}

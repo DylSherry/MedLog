@@ -1,5 +1,5 @@
 // Sends reminders and stores locked backups for one person.
-// It knows reminder times, but no medication names, and can't open the backups it stores.
+// It knows reminder times, but no medication names, and can't open the backups or the family list it stores.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -16,6 +16,7 @@ const itemKey = (i) => `${i.kind}:${i.at}`;
 
 export function text(item) {
   if (item.kind === 'stock') return 'Something is running low. Open MedLog to see what to refill.';
+  if (item.kind === 'buy') return 'Something needs buying this week. Open MedLog.';
   if (item.kind === 'test') return 'Reminders are working.';
   return `Time for your ${item.label} meds`;
 }
@@ -34,16 +35,18 @@ export function createApp({ dir, origins, send, makeKeys, now = Date.now, log = 
 
   /* ----- reminders ----- */
   const busy = new Set();
-  async function push(item) {
-    const sub = state.sub;
+  // Two phones can get reminders: hers (kept at the top of the state) and, if she shares, a family member's.
+  const phones = () => [state, state.family].filter(Boolean);
+  async function push(who, item) {
+    const sub = who.sub;
     if (!sub) return 'none';
     try {
       await send(sub, text(item), item, state.vapid);
       return 'sent';
     } catch (e) {
       if (e?.statusCode === 404 || e?.statusCode === 410) {
-        if (state.sub === sub) { state.dead = sub.endpoint; state.sub = null; save(); }
-        log('The phone no longer accepts reminders. Opening MedLog on it should fix this.');
+        if (who.sub === sub) { who.dead = sub.endpoint; who.sub = null; save(); }
+        log('A phone no longer accepts reminders. Opening MedLog on it should fix this.');
         return 'gone';
       }
       log(`A reminder couldn't be sent (${e?.statusCode ?? e?.code ?? 'no answer'}).`);
@@ -51,19 +54,22 @@ export function createApp({ dir, origins, send, makeKeys, now = Date.now, log = 
     }
   }
   async function tick() {
-    const t = now();
-    const due = state.items.filter((i) => i.at <= t && !busy.has(itemKey(i)));
+    await Promise.all(phones().map(tickOne));
+  }
+  async function tickOne(who) {
+    const t = now(), mark = (i) => (who === state ? '' : 'family ') + itemKey(i);
+    const due = who.items.filter((i) => i.at <= t && !busy.has(mark(i)));
     await Promise.all(due.map(async (i) => {
       const k = itemKey(i);
       if (t - i.at <= LATE) {
-        busy.add(k);
-        const r = await push(i);
-        busy.delete(k);
+        busy.add(mark(i));
+        const r = await push(who, i);
+        busy.delete(mark(i));
         if (r === 'retry') return; // tried again on the next tick, until it's an hour late
       }
-      state.done[k] = i.at; // each reminder goes out once, even if the phone lists it again
-      state.items = state.items.filter((x) => itemKey(x) !== k);
-      for (const [old, at] of Object.entries(state.done)) if (at < t - 48 * HOUR) delete state.done[old];
+      who.done[k] = i.at; // each reminder goes out once, even if the phone lists it again
+      who.items = who.items.filter((x) => itemKey(x) !== k);
+      for (const [old, at] of Object.entries(who.done)) if (at < t - 48 * HOUR) delete who.done[old];
       save();
     }));
   }
@@ -78,9 +84,12 @@ export function createApp({ dir, origins, send, makeKeys, now = Date.now, log = 
 
   /* ----- requests ----- */
   let fails = [];
-  const allowed = (req) => {
+  /** Who is asking: 'owner' can do everything, 'family' only what familyRoute allows. */
+  const roleOf = (req) => {
     const m = /^Bearer (\S{20,200})$/.exec(req.headers.authorization ?? '');
-    return !!m && timingSafeEqual(hash(m[1]), hash(state.token));
+    if (!m) return null;
+    if (timingSafeEqual(hash(m[1]), hash(state.token))) return 'owner';
+    return state.family && timingSafeEqual(hash(m[1]), hash(state.family.token)) ? 'family' : null;
   };
   const body = (req, max) => new Promise((ok, no) => {
     const parts = []; let n = 0;
@@ -106,8 +115,61 @@ export function createApp({ dir, origins, send, makeKeys, now = Date.now, log = 
     });
   }
 
+  /* ----- family view: a locked list this server can't read, and what has been bought ----- */
+  const sealed = (x) => { if (!str(x?.iv, 64) || !str(x?.data, 300_000)) throw bad(); return { iv: x.iv, data: x.data }; };
+  const ids = (a) => { if (!Array.isArray(a) || a.length > 200 || !a.every((x) => str(x, 64))) throw bad(); return a; };
+  const removeBought = async (req) => { const gone = ids((await body(req, 32 * 1024)).ids); state.family.bought = state.family.bought.filter((b) => !gone.includes(b.id)); save(); return { ok: true }; };
+
+  async function familyRoute(req, p) {
+    const m = req.method, f = state.family;
+    if (m === 'GET' && p === '/share') {
+      if (!f.joined) { f.joined = true; save(); }
+      return { key: state.vapid.publicKey, share: f.share, bought: f.bought, alerts: !!f.sub };
+    }
+    if (m === 'PUT' && p === '/alerts') {
+      const sub = readSub((await body(req, 16 * 1024)).sub);
+      if (state.family !== f) throw Object.assign(new Error('Not allowed'), { status: 401 });
+      if (sub && sub.endpoint === f.dead) return { alerts: false, renew: true };
+      f.sub = sub; save();
+      return { alerts: !!sub };
+    }
+    if (m === 'PUT' && p === '/bought') {
+      const b = await body(req, 32 * 1024), x = { id: ids([b.id])[0], ...sealed(b) };
+      if (state.family !== f) throw Object.assign(new Error('Not allowed'), { status: 401 });
+      if (!f.bought.some((o) => o.id === x.id)) { if (f.bought.length >= 100) throw bad(); f.bought.push(x); save(); }
+      return { ok: true };
+    }
+    if (m === 'PUT' && p === '/bought/remove') return removeBought(req);
+    if (m === 'POST' && p === '/test') { setTimeout(() => push(f, { kind: 'test', at: now() }), 5000).unref?.(); return { ok: !!f.sub }; }
+    throw Object.assign(new Error('Not found'), { status: 404 });
+  }
+  async function ownerFamily(req, p) {
+    const m = req.method;
+    if (m === 'PUT' && p === '/family') {
+      // Starting again always makes a new key, so an old code stops working at once.
+      state.family = (await body(req, 1024)).on === true ? { token: randomBytes(32).toString('base64url'), share: null, bought: [], joined: false, sub: null, dead: null, items: [], done: {} } : null;
+      save();
+      return { token: state.family?.token ?? null };
+    }
+    const f = state.family;
+    if (!f) return { off: true };
+    if (m === 'PUT' && p === '/share') {
+      const b = await body(req, 400 * 1024), share = sealed(b.share), t = now();
+      if (!Array.isArray(b.alerts) || b.alerts.length > 500 || !b.alerts.every(Number.isSafeInteger)) throw bad();
+      f.share = share;
+      const items = b.alerts.map((at) => ({ at, kind: 'buy' })), waiting = f.items.filter((i) => i.at <= t && t - i.at <= 30_000);
+      f.items = [...new Map([...waiting, ...items.filter((i) => i.at > t - 30_000)].filter((i) => !(itemKey(i) in f.done)).map((i) => [itemKey(i), i])).values()].sort((a, c) => a.at - c.at);
+      save();
+      return { bought: f.bought, joined: f.joined };
+    }
+    if (m === 'GET' && p === '/bought') return { bought: f.bought, joined: f.joined };
+    if (m === 'PUT' && p === '/bought/remove') return removeBought(req);
+    throw Object.assign(new Error('Not found'), { status: 404 });
+  }
+
   async function route(req, p) {
     const m = req.method;
+    if (['/family', '/share', '/bought', '/bought/remove'].includes(p)) return ownerFamily(req, p);
     if (m === 'GET' && p === '/status') return { key: state.vapid.publicKey, reminders: !!state.sub, backups: list().length };
     if (m === 'PUT' && p === '/reminders') {
       const b = await body(req, 512 * 1024), sub = readSub(b.sub), items = readItems(b.items), t = now();
@@ -120,7 +182,7 @@ export function createApp({ dir, origins, send, makeKeys, now = Date.now, log = 
       save();
       return { reminders: !!sub, next: state.items[0]?.at ?? null, count: state.items.length };
     }
-    if (m === 'POST' && p === '/test') { setTimeout(() => push({ kind: 'test', at: now() }), 5000).unref?.(); return { ok: !!state.sub }; }
+    if (m === 'POST' && p === '/test') { setTimeout(() => push(state, { kind: 'test', at: now() }), 5000).unref?.(); return { ok: !!state.sub }; }
     if (m === 'PUT' && p === '/backups') {
       const b = await body(req, MAX_BACKUP);
       // Only locked files are accepted, so readable health data can't end up here by mistake.
@@ -148,13 +210,14 @@ export function createApp({ dir, origins, send, makeKeys, now = Date.now, log = 
     const p = (req.url ?? '/').split('?')[0];
     if (req.method === 'OPTIONS') return reply(204);
     if (req.method === 'GET' && p === '/health') return reply(200, { ok: true });
-    if (!allowed(req)) {
+    const role = roleOf(req);
+    if (!role) {
       const t = now();
       fails = fails.filter((x) => x > t - MIN);
       fails.push(t);
       return reply(fails.length > 30 ? 429 : 401, { error: 'Not allowed' });
     }
-    try { reply(200, await route(req, p)); } catch (e) {
+    try { reply(200, await (role === 'owner' ? route : familyRoute)(req, p)); } catch (e) {
       if (!e.status) log('Something went wrong:', e.message);
       reply(e.status ?? 500, { error: e.status ? e.message : 'Something went wrong' });
     }

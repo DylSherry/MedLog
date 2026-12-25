@@ -334,3 +334,36 @@ describe('as-needed doses', () => {
     expect(() => L.readBackup(JSON.stringify(bad))).toThrow(/damaged/);
   });
 });
+
+describe('symptom strength', () => {
+  const start = () => { const d = L.firstData(T), p = d.prompts[2]!; return { d, p, pick: (o: string) => { d.checkins = [L.answer(d, T, p, o)]; }, rate: (o: string, n: number) => { const c = L.rate(d, T, p.id, o, n); if (c) d.checkins = [c]; return d.checkins[0]?.levels?.symptoms; } }; };
+  it('is optional, can change, and clears when tapped again', () => {
+    const s = start();
+    s.pick('fatigue');
+    expect(L.checkInCount(s.d, T).done).toBe(1);
+    expect(s.rate('fatigue', 1)).toEqual({ fatigue: 1 });
+    expect(s.rate('fatigue', 4)).toEqual({ fatigue: 4 });
+    expect(s.rate('fatigue', 4)).toBeUndefined();
+    expect(s.rate('nausea', 3)).toBeUndefined(); // not picked, so nothing to rate
+  });
+  it('goes when the symptom does, and leaves the others', () => {
+    const s = start();
+    s.pick('fatigue'); s.pick('nausea'); s.rate('fatigue', 2); s.rate('nausea', 5);
+    s.pick('fatigue');
+    expect(s.d.checkins[0]!.levels).toEqual({ symptoms: { nausea: 5 } });
+    s.d.checkins = [L.answer(s.d, T, s.d.prompts[0]!, 'good')]; // another question keeps it
+    expect(s.d.checkins[0]!.levels).toEqual({ symptoms: { nausea: 5 } });
+    s.pick('none');
+    expect(s.d.checkins[0]!.levels).toBeUndefined();
+  });
+  it('survives backups and merging', () => {
+    const s = start();
+    s.pick('nausea'); s.rate('nausea', 3);
+    expect(L.readBackup(JSON.stringify(L.makeBackup(s.d, T))).data).toEqual(s.d);
+    expect(L.mergeData(s.d, s.d)).toEqual(s.d);
+    expect(L.mergeData(L.firstData(T), s.d).checkins).toEqual(s.d.checkins);
+    const bad: any = JSON.parse(JSON.stringify(L.makeBackup(s.d, T)));
+    bad.data.checkins[0].levels.symptoms.nausea = 9;
+    expect(() => L.readBackup(JSON.stringify(bad))).toThrow(/damaged/);
+  });
+});

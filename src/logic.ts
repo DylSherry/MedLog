@@ -20,6 +20,7 @@ export interface Med {
   start: string; // first day, and the anchor for "every X days" and "on and off"
   through: string; // last day whose doses have been created
   removed?: boolean; // hidden, but its history stays
+  hidden?: boolean; // left out of the family view
 }
 
 export type DoseState = 'unmarked' | 'taken' | 'missed';
@@ -48,8 +49,9 @@ export interface Prompt {
   order: number;
   from: string; // asked on days from here...
   until?: string; // ...up to, but not including, here
+  rate?: boolean; // each answer can also have a strength from 1 to 5
 }
-export interface CheckIn { date: string; answers: Record<string, string[]> }
+export interface CheckIn { date: string; answers: Record<string, string[]>; levels?: Record<string, Record<string, number>> }
 export interface Water { date: string; ml: number }
 export interface Entry { date: string; text: string }
 /** Something she takes now and then, remembered so she can log it with one tap. */
@@ -274,13 +276,32 @@ export function checkInCount(d: Data, date: string) {
 
 /** Picking a single-choice answer again clears it. "None" clears the other symptoms, and they clear it. */
 export function answer(d: Data, date: string, p: Prompt, optionId: string): CheckIn {
-  const old = d.checkins.find((c) => c.date === date)?.answers ?? {};
+  const entry = d.checkins.find((c) => c.date === date), old = entry?.answers ?? {};
   const cur = old[p.id] ?? [], on = cur.includes(optionId), opt = p.options.find((o) => o.id === optionId);
   let next: string[];
   if (on) next = cur.filter((x) => x !== optionId);
   else if (p.type === 'single' || opt?.none) next = [optionId];
   else next = [...cur.filter((x) => !p.options.find((o) => o.id === x)?.none), optionId];
-  return { date, answers: { ...old, [p.id]: next } };
+  return withLevels({ date, answers: { ...old, [p.id]: next } }, entry?.levels);
+}
+
+/** Keeps strengths only for answers that are still picked. */
+function withLevels(c: CheckIn, levels: CheckIn['levels']): CheckIn {
+  const kept = Object.entries(levels ?? {})
+    .map(([p, l]) => [p, Object.fromEntries(Object.entries(l).filter(([o]) => c.answers[p]?.includes(o)))] as const)
+    .filter(([, l]) => Object.keys(l).length);
+  return kept.length ? { ...c, levels: Object.fromEntries(kept) } : c;
+}
+
+/** Whether answers to this question can be rated from 1 (mild) to 5 (severe). On for symptoms unless she turns it off. */
+export const rates = (p: Prompt) => p.type === 'multi' && (p.rate ?? p.id === 'symptoms');
+
+/** Rates an answer she has picked. Tapping the same number again clears it. */
+export function rate(d: Data, date: string, promptId: string, optionId: string, level: number): CheckIn | null {
+  const c = d.checkins.find((x) => x.date === date);
+  if (!c?.answers[promptId]?.includes(optionId)) return null;
+  const { [optionId]: was, ...rest } = c.levels?.[promptId] ?? {};
+  return withLevels({ date, answers: c.answers }, { ...c.levels, [promptId]: was === level ? rest : { ...rest, [optionId]: level } });
 }
 
 /* ---------- water ---------- */
@@ -333,7 +354,8 @@ const checks: Record<Table, (r: Raw) => boolean> = {
   doses: (x) => isStr(x.id) && isStr(x.medId) && isDate(x.date) && isTime(x.time) && isStr(x.name) && isNum(x.units) && isStr(x.unit) && isNum(x.used) && ['unmarked', 'taken', 'missed'].includes(x.state) && (x.extra === undefined || typeof x.extra === 'boolean') && (x.asNeeded === undefined || (x.asNeeded === true && x.extra === true)),
   prompts: (p) => isStr(p.id) && isStr(p.text) && ['single', 'multi'].includes(p.type) && isNum(p.order) && isDate(p.from) && (p.until === undefined || isDate(p.until))
     && Array.isArray(p.options) && p.options.every((o: Raw) => isStr(o?.id) && isStr(o?.label)),
-  checkins: (c) => isDate(c.date) && !!c.answers && typeof c.answers === 'object' && Object.values(c.answers).every((a) => Array.isArray(a) && a.every(isStr)),
+  checkins: (c) => isDate(c.date) && !!c.answers && typeof c.answers === 'object' && Object.values(c.answers).every((a) => Array.isArray(a) && a.every(isStr))
+    && (c.levels === undefined || (!!c.levels && typeof c.levels === 'object' && Object.values(c.levels as Raw).every((l) => !!l && typeof l === 'object' && Object.values(l as Raw).every((n) => Number.isInteger(n) && n >= 1 && n <= 5)))),
   water: (w) => isDate(w.date) && isNum(w.ml),
   entries: (e) => isDate(e.date) && isStr(e.text),
   settings: (s) => s.id === 'main' && isStr(s.name) && isDate(s.started) && ['ml', 'L', 'fl oz'].includes(s.waterUnit) && (s.goal === null || isNum(s.goal)) && isStr(s.mainBottle)
@@ -381,7 +403,9 @@ export function mergeData(mine: Data, theirs: Data): Data {
     checkins: add('checkins', mine.checkins, theirs.checkins, (x, y) => {
       const answers = { ...y.answers };
       for (const [k, v] of Object.entries(x.answers)) if (v.length || !answers[k]) answers[k] = v;
-      return { date: x.date, answers };
+      const levels: Record<string, Record<string, number>> = {};
+      for (const k of Object.keys(answers)) { const l = answers[k] === x.answers[k] ? x.levels?.[k] : y.levels?.[k]; if (l) levels[k] = l; }
+      return withLevels({ date: x.date, answers }, levels);
     }),
     water: add('water', mine.water, theirs.water, (x, y) => (x.ml ? x : y)),
     entries: add('entries', mine.entries, theirs.entries, (x, y) => (x.text.trim() ? x : y)),

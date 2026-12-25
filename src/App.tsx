@@ -1,6 +1,8 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dateOf, timeOf } from './logic';
 import { commit, refreshDoses, setErrorHandler, useData } from './store';
+import { JoinSheet } from './FamilyApp';
+import { FamilySheet } from './FamilySheet';
 import { Home, refillRings } from './Home';
 import { Inventory } from './Inventory';
 import { LinkSheet } from './LinkSheet';
@@ -19,7 +21,7 @@ type Toast = { text: string; undo?: () => void; n: number };
 export function App() {
   const d = useData(), now = useNow(), today = dateOf(now), time = timeOf(now);
   const [tab, setTab] = useState<Tab>('home');
-  const [settings, setSettings] = useState<'' | 'main' | 'colours' | 'link'>('');
+  const [settings, setSettings] = useState<'' | 'main' | 'colours' | 'link' | 'family'>('');
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<Toast | null>(null);
   const timer = useRef(0);
@@ -53,7 +55,8 @@ export function App() {
       {tab === 'track' && <Trackers key={today} d={d} today={today} toast={toast} />}
       {tab === 'pill' && <Inventory d={d} today={today} time={time} adding={adding} setAdding={setAdding} />}
       {tab === 'chart' && <Overview key={today} d={d} today={today} />}
-      {settings === 'main' && <SettingsSheet d={d} today={today} toast={toast} onClose={() => setSettings('')} onColours={() => setSettings('colours')} onLink={() => setSettings('link')} />}
+      {settings === 'main' && <SettingsSheet d={d} today={today} toast={toast} onClose={() => setSettings('')} onColours={() => setSettings('colours')} onLink={() => setSettings('link')} onFamily={() => setSettings('family')} />}
+      {settings === 'family' && <FamilySheet onClose={() => setSettings('')} onLink={() => setSettings('link')} toast={toast} />}
       {settings === 'link' && <LinkSheet toast={toast} onClose={() => setSettings('')} />}
       {settings === 'colours' && <ThemeSheet onClose={() => setSettings('')} />}
       <div className="toast-area" role="status">{note && <div className="toast" key={note.n}>{note.text}{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</div>
@@ -66,6 +69,7 @@ const welcomed = () => { try { return localStorage.getItem('welcomed') === '1'; 
 
 function Welcome() {
   const [name, setName] = useState(''), s = useData().settings[0]!;
+  const [join, setJoin] = useState(false);
   const start = () => {
     try { localStorage.setItem('welcomed', '1'); } catch { /* she'll just see this once more */ }
     commit({ settings: [{ ...s, name: name.trim() }] }).catch(() => {});
@@ -79,6 +83,8 @@ function Welcome() {
         <label className="field"><span>What's your name? (optional)</span><input value={name} maxLength={30} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>
         <button className="main">Start</button>
       </form>
+      <button className="text wide" onClick={() => setJoin(true)}>I have a family code</button>
+      {join && <JoinSheet onClose={() => setJoin(false)} />}
     </main>
   );
 }

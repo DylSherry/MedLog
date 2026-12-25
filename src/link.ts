@@ -1,12 +1,15 @@
 // The optional connection to the home server. Kept in its own database, apart from her records,
 // and never included in backups, because it belongs to this phone.
 import { useSyncExternalStore } from 'react';
-import { type Backup, dateOf, makeBackup, readBackup } from './logic';
-import { type Lock, type Locked, lock, unlock } from './locked';
+import { type Backup, dateOf, makeBackup, readBackup, tidy } from './logic';
+import { type Lock, type Locked, type Sealed, lock, newShareKey, seal, unlock, unseal } from './locked';
 import { reminders } from './reminders';
-import { getData, subscribe } from './store';
+import { type Bought, buyAlerts, isBought, shareOf } from './share';
+import { commit, getData, subscribe } from './store';
 
-export interface Link { id: 'main'; url: string; token: string; pushKey: string; remind: boolean; stock: boolean; lock?: Lock; since: number; lastBackup?: number; problem?: 'push' | 'access' }
+export interface Link { id: 'main'; url: string; token: string; pushKey: string; remind: boolean; stock: boolean; lock?: Lock; since: number; lastBackup?: number; problem?: 'push' | 'access'; family?: Family }
+/** Her side of family sharing. `handled` holds bought items already dealt with, so none can be added twice. */
+export interface Family { token: string; key: string; planned: Record<string, number>; joined: boolean; handled: string[] }
 const WEEK = 7 * 864e5;
 
 let link: Link | null = null;
@@ -17,7 +20,7 @@ const db = () => new Promise<IDBDatabase>((ok, no) => {
   r.onsuccess = () => ok(r.result);
   r.onerror = () => no(r.error);
 });
-const run = async <T,>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => {
+export const run = async <T,>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => {
   const d = await db();
   try { return await new Promise<T>((ok, no) => { const t = d.transaction('link', mode), r = f(t.objectStore('link')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }); } finally { d.close(); }
 };
@@ -26,13 +29,19 @@ async function save(next: Link | null) {
   link = next;
   listeners.forEach((f) => f());
 }
-const patch = async (p: Partial<Link>) => { if (link) await save({ ...link, ...p }); };
+// One change at a time, so two that overlap can't undo each other.
+let queue: Promise<void> = Promise.resolve();
+const patch = (p: Partial<Link> | ((l: Link) => Partial<Link>)): Promise<void> => {
+  const next = queue.then(async () => { if (link) await save({ ...link, ...(typeof p === 'function' ? p(link) : p) }); });
+  queue = next.catch(() => {});
+  return next;
+};
 export const useLink = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => link);
 
 /* ---------- talking to the server ---------- */
 
-class Refused extends Error {}
-async function call<T>(l: Pick<Link, 'url' | 'token'>, method: string, path: string, body?: unknown): Promise<T> {
+export class Refused extends Error {}
+export async function call<T>(l: Pick<Link, 'url' | 'token'>, method: string, path: string, body?: unknown): Promise<T> {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000);
   let r: Response;
   const text = body === undefined ? undefined : JSON.stringify(body);
@@ -40,26 +49,30 @@ async function call<T>(l: Pick<Link, 'url' | 'token'>, method: string, path: str
     r = await fetch(l.url + path, { method, headers: { Authorization: `Bearer ${l.token}`, ...(text ? { 'Content-Type': 'application/json' } : {}) }, body: text, signal: stop.signal, keepalive: !!text && text.length < 60000, credentials: 'omit', referrerPolicy: 'no-referrer' });
   } catch { throw new Error("Couldn't reach the Pi. Check your internet and try again."); } finally { clearTimeout(t); }
   if (r.status === 401) throw new Refused("The Pi didn't accept this connection. You may need a new code.");
+  if (r.status === 404) throw new Error('The Pi needs an update before this works.');
   if (!r.ok) throw new Error('The Pi had a problem. Try again in a minute.');
   return r.json();
 }
 
-/** Reads the code from the server: medlog1.<address and secret>. */
-export function readCode(code: string): { url: string; token: string } {
-  const bad = new Error("That code isn't right. Copy the whole line, starting with medlog1.");
-  const m = /^medlog1\.([\w-]+)$/.exec(code.replace(/\s+/g, ''));
-  if (!m) throw bad;
+/** Reads a code: medlog1.<address and secret> from the server, or medfam1.<the same, plus the key> from her phone. */
+export function readCode(code: string, kind = 'medlog1'): { url: string; token: string; key: string } {
+  const bad = new Error(`That code isn't right. Copy the whole line, starting with ${kind}.`), text = code.replace(/\s+/g, '');
+  if (kind === 'medlog1' && text.startsWith('medfam1.')) throw new Error("That's a family code. It goes in on the family member's phone, on MedLog's welcome screen.");
+  if (kind === 'medfam1' && text.startsWith('medlog1.')) throw new Error("That's the code for the main phone. Ask for the family code, which starts with medfam1.");
+  const m = /^(\w+)\.([\w-]+)$/.exec(text);
+  if (m?.[1] !== kind) throw bad;
   try {
-    const x = JSON.parse(atob(m[1]!.replace(/-/g, '+').replace(/_/g, '/'))), u = new URL(x.u);
-    if (u.protocol !== 'https:' || !u.hostname.endsWith('.ts.net') || !/^[\w-]{20,200}$/.test(x.t)) throw bad;
-    return { url: u.origin, token: x.t };
+    const x = JSON.parse(atob(m[2]!.replace(/-/g, '+').replace(/_/g, '/'))), u = new URL(x.u);
+    if (u.protocol !== 'https:' || !u.hostname.endsWith('.ts.net') || !/^[\w-]{20,200}$/.test(x.t) || (kind === 'medfam1' && !/^[\w+/]{43}=$/.test(x.k))) throw bad;
+    return { url: u.origin, token: x.t, key: x.k };
   } catch { throw bad; }
 }
 export async function connect(code: string) {
-  const c = readCode(code), s = await call<{ key: string }>(c, 'GET', '/status');
+  const { url, token } = readCode(code), c = { url, token }, s = await call<{ key: string }>(c, 'GET', '/status');
   await save({ id: 'main', ...c, pushKey: s.key, remind: false, stock: true, since: Date.now() });
 }
 export async function disconnect() {
+  if (link?.family) await shareOff(); // if this can't reach the Pi, stay connected rather than leave the list shared
   const l = link;
   if (l) {
     await call(l, 'PUT', '/reminders', { sub: null, items: [] }).catch(() => {});
@@ -72,10 +85,10 @@ export async function disconnect() {
 
 /* ---------- reminders ---------- */
 
-const registration = async () => ('serviceWorker' in navigator ? navigator.serviceWorker.ready : undefined);
+export const registration = async () => ('serviceWorker' in navigator ? navigator.serviceWorker.ready : undefined);
 export const canRemind = () => 'Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator;
 const keyBytes = (k: string) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-const subscribeTo = async (l: Link) => (await registration())!.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(l.pushKey) });
+export const subscribeTo = async (l: Pick<Link, 'pushKey'>) => (await registration())!.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(l.pushKey) });
 
 /** Must be called straight from a tap, or iPhone won't ask for permission. */
 export async function remindersOn() {
@@ -137,12 +150,65 @@ export async function fetchBackup(id: string, password?: string): Promise<Backup
 /** The phone can open this backup without asking for the password. */
 export const backupLate = (l: Link | null) => !!l?.lock && Date.now() - (l.lastBackup ?? l.since) > 2 * WEEK;
 
+/* ---------- family sharing, her side ---------- */
+
+let bought: Bought[] = [];
+const setBought = (b: Bought[]) => { bought = b; listeners.forEach((f) => f()); };
+export const useBought = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => bought);
+
+export async function shareOn() {
+  const r = await call<{ token: string }>(link!, 'PUT', '/family', { on: true });
+  await patch({ family: { token: r.token, key: newShareKey(), planned: {}, joined: false, handled: [] } });
+  await syncFamily(true);
+}
+export async function shareOff() {
+  await call(link!, 'PUT', '/family', { on: false });
+  shared = '';
+  setBought([]);
+  await patch({ family: undefined });
+}
+export const familyCode = (l: Link) => `medfam1.${btoa(JSON.stringify({ u: l.url, t: l.family!.token, k: l.family!.key })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')}`;
+
+let shared = '', sharedAt = 0;
+/** Sends the locked list when it has changed, and picks up anything marked as bought. */
+export async function syncFamily(force = false) {
+  const l = link, f = l?.family;
+  if (!l || !f) return;
+  const now = Date.now(), today = dateOf(new Date(now)), list = shareOf(getData(), today, 0), alerts = buyAlerts(getData(), today, now, f.planned);
+  const mine = JSON.stringify([f.token, list, alerts.at]), age = now - sharedAt, same = mine === shared && !force;
+  if (same && age < 60_000) return;
+  type Reply = { off?: true; bought: ({ id: string } & Sealed)[]; joined: boolean };
+  const r = same && age < 6 * 36e5 ? await call<Reply>(l, 'GET', '/bought') : await call<Reply>(l, 'PUT', '/share', { share: await seal({ ...list, at: now }, f.key), alerts: alerts.at });
+  if (link?.family?.token !== f.token) return; // sharing was turned off or restarted meanwhile
+  if (r.off) { shared = ''; setBought([]); await patch({ family: undefined }); return; }
+  shared = mine; sharedAt = now;
+  const handled = link.family.handled, waiting = r.bought.map((b) => b.id), left = handled.filter((id) => waiting.includes(id));
+  if (left.length) await call(l, 'PUT', '/bought/remove', { ids: left });
+  const open = await Promise.all(r.bought.filter((b) => !handled.includes(b.id)).map(async (b) => {
+    try { const x = await unseal(b, f.key); return isBought(x) ? { ...x, id: b.id } : null; } catch { return null; }
+  }));
+  // Read `handled` again: she may have confirmed something while this was on its way.
+  setBought(open.filter((x): x is Bought => !!x && !link?.family?.handled.includes(x.id)));
+  await patch((x) => (x.family ? { family: { ...x.family, planned: alerts.planned, joined: r.joined, handled: x.family.handled.filter((id) => waiting.includes(id)) } } : {}));
+}
+
+/** Adds what was bought to her stock, or with `n` null just clears it. */
+export async function settleBought(b: Bought, n: number | null) {
+  if (!bought.includes(b)) return; // already done, such as by a double tap
+  setBought(bought.filter((x) => x !== b));
+  await patch((l) => (l.family ? { family: { ...l.family, handled: [...l.family.handled, b.id] } } : {}));
+  const m = n ? getData().meds.find((x) => x.id === b.medId && !x.removed) : undefined;
+  if (m && n) await commit({ meds: [{ ...m, stock: tidy(m.stock + n) }] });
+  if (link) await call(link, 'PUT', '/bought/remove', { ids: [b.id] }).catch(() => {}); // tried again on the next sync
+}
+
 /* ---------- running quietly in the background ---------- */
 
 async function catchUp() {
   if (!link || !navigator.onLine) return;
   try {
     await sync().catch((e) => { if (e instanceof Refused) throw e; });
+    await syncFamily().catch((e) => { if (e instanceof Refused) throw e; });
     if (link?.lock && Date.now() - (link.lastBackup ?? 0) >= WEEK) await backupNow();
   } catch (e) { if (e instanceof Refused && link?.problem !== 'access') await patch({ problem: 'access' }); }
 }
@@ -154,5 +220,6 @@ export async function startLink() {
   // Leaving the app right after marking a dose still updates the reminders.
   document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(t); catchUp(); } else soon(500); });
   window.addEventListener('online', () => soon(500));
+  setInterval(() => { if (!document.hidden && link?.family) catchUp(); }, 90_000);
   soon(500);
 }

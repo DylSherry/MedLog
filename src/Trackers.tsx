@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { type Data, type Option, type Prompt, type Settings, answer, checkInCount, fromMl, promptsOn, showMl, toMl, waterOn } from './logic';
+import { type CSSProperties, useState } from 'react';
+import { type Data, type Option, type Prompt, type Settings, answer, checkInCount, fromMl, promptsOn, rate, rates, showMl, toMl, waterOn } from './logic';
 import { commit, getData } from './store';
 import { useJust } from './motion';
 import { WaterMeter } from './WaterMeter';
@@ -23,6 +23,8 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
   };
   const pick = (p: Prompt, o: Option) => { setTapped(p.id + sel); save({ checkins: [answer(getData(), sel, p, o.id)] }); };
   const [tapped, setTapped] = useState('');
+  const levels = d.checkins.find((x) => x.date === sel)?.levels ?? {};
+  const setLevel = (p: Prompt, o: Option, n: number) => { const x = rate(getData(), sel, p.id, o.id, n); if (x) save({ checkins: [x] }); };
 
   return (
     <main>
@@ -55,6 +57,20 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
                   <div className="chips">
                     {list.map((o) => <button key={o.id} className="chip" aria-pressed={a.includes(o.id)} onClick={() => pick(p, o)}>{o.label}</button>)}
                     {p.type === 'multi' && <button className="chip line" onClick={() => setSheet({ add: p.id })}>+ Add</button>}
+                  </div>
+                )}
+                {rates(p) && list.some((o) => a.includes(o.id) && !o.none) && (
+                  <div className="rates">
+                    <small>How strong? 1 is mild, 5 is severe. You can leave this out.</small>
+                    {list.filter((o) => a.includes(o.id) && !o.none).map((o) => {
+                      const v = levels[p.id]?.[o.id] ?? 0;
+                      return (
+                        <div key={o.id} className="rate" role="group" aria-label={`${o.label}, 1 to 5`}>
+                          <span>{o.label}</span>
+                          {[1, 2, 3, 4, 5].map((n) => <button key={n} aria-label={`${o.label}: ${n} of 5`} aria-pressed={v === n} className={n <= v ? 'on' : ''} style={{ '--n': n } as CSSProperties} onClick={() => setLevel(p, o, n)}>{n}</button>)}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </fieldset>
@@ -155,6 +171,7 @@ function PromptSheet({ d, today, onClose }: { d: Data; today: string; onClose: (
               <button className="round flat" aria-label={`Remove ${o.label || 'option'}`} onClick={() => set(p, { options: p.options.map((x) => (x === o ? { ...x, hidden: true } : x)) })}><Icon n="cross" size={18} /></button>
             </div>
           ))}
+          {p.type === 'multi' && <button className="switch" role="switch" aria-checked={rates(p)} onClick={() => set(p, { rate: !rates(p) })}><span className="grow"><b>Rate from 1 to 5</b><small>Adds how strong each one was</small></span><i /></button>}
           <div className="row"><button className="chip" onClick={() => set(p, { options: [...p.options, { id: newId(), label: '' }] })}>+ Option</button><button className="chip warn" onClick={() => setList(list.filter((x) => x !== p))}>Remove question</button></div>
         </fieldset>
       ))}

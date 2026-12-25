@@ -6,7 +6,7 @@ import { type Locked, asLocked, unlock } from './locked';
 import { commit, getData } from './store';
 import { Field, Icon, Sheet, longDate } from './ui';
 
-export function SettingsSheet({ d, today, onClose, onColours, onLink, toast }: { d: Data; today: string; onClose: () => void; onColours: () => void; onLink: () => void; toast: (t: string) => void }) {
+export function SettingsSheet({ d, today, onClose, onColours, onLink, onFamily, toast }: { d: Data; today: string; onClose: () => void; onColours: () => void; onLink: () => void; onFamily: () => void; toast: (t: string) => void }) {
   const s = d.settings[0]!;
   const [name, setName] = useState(s.name);
   const [error, setError] = useState('');
@@ -46,6 +46,7 @@ export function SettingsSheet({ d, today, onClose, onColours, onLink, toast }: {
       <Field label="Your name"><input value={name} maxLength={30} autoComplete="off" onChange={(e) => setName(e.target.value)} /></Field>
       <button className="link" onClick={() => { saveName(); onColours(); }}><span className="grow"><b>Colours</b><small>Change how MedLog looks</small></span><span className="peek" aria-hidden="true"><i /><i /><i /></span><Icon n="right" size={18} /></button>
       <button className="link" onClick={() => { saveName(); onLink(); }}><span className="grow"><b>Reminders and backup</b><small>{!l ? 'Not set up' : l.problem ? 'Needs attention' : [l.remind && 'Reminders on', l.lock && 'Weekly backup on'].filter(Boolean).join(', ') || 'Connected'}</small></span><Icon n="right" size={18} /></button>
+      <button className="link" onClick={() => { saveName(); onFamily(); }}><span className="grow"><b>Family view</b><small>{l?.family ? 'Sharing your medicine list' : 'Let someone help with buying medicine'}</small></span><Icon n="right" size={18} /></button>
       <section className="rows">
         <h3>Backup file</h3>
         <p className="lead">{l?.lock ? 'Your weekly backup goes to the Pi. You can also save a file yourself.' : 'Everything is stored only on this phone. Save a backup file regularly, for example to iCloud Drive.'} Exported files aren't locked, so keep them somewhere private.</p>

@@ -2,7 +2,7 @@
 
 An optional small server for a Raspberry Pi. It sends dose reminders and keeps locked weekly backups.
 
-It stores reminder times and locked files. It never receives medication names in reminders, and it can't open the backups.
+It stores reminder times, buying-alert times and locked files. It never receives medication names in reminders, and it can't open the backups.
 
 ## Set up
 
@@ -19,6 +19,12 @@ docker compose exec medlog node main.mjs code https://YOUR-PI.YOUR-TAILNET.ts.ne
 ```
 
 Paste the printed code into MedLog under **Settings > Reminders and backup**. The code is a password: never post it anywhere.
+
+## Family view
+
+The owner can share a list of medicines with a family member from **Settings > Family view**. That phone gets its own code, which can only read the shared list and mark things as bought. It can't reach the backups or reminders.
+
+The list is locked on the owner's phone. The key travels only inside the family code, never to this server. Turning sharing off deletes the list and ends the code at once.
 
 ## Look after it
 
