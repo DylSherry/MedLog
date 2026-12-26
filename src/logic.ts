@@ -296,12 +296,12 @@ function withLevels(c: CheckIn, levels: CheckIn['levels']): CheckIn {
 /** Whether answers to this question can be rated from 1 (mild) to 5 (severe). On for symptoms unless she turns it off. */
 export const rates = (p: Prompt) => p.type === 'multi' && (p.rate ?? p.id === 'symptoms');
 
-/** Rates an answer she has picked. Tapping the same number again clears it. */
+/** Rates an answer she has picked. 0 clears the rating. */
 export function rate(d: Data, date: string, promptId: string, optionId: string, level: number): CheckIn | null {
   const c = d.checkins.find((x) => x.date === date);
   if (!c?.answers[promptId]?.includes(optionId)) return null;
-  const { [optionId]: was, ...rest } = c.levels?.[promptId] ?? {};
-  return withLevels({ date, answers: c.answers }, { ...c.levels, [promptId]: was === level ? rest : { ...rest, [optionId]: level } });
+  const { [optionId]: _was, ...rest } = c.levels?.[promptId] ?? {};
+  return withLevels({ date, answers: c.answers }, { ...c.levels, [promptId]: level ? { ...rest, [optionId]: level } : rest });
 }
 
 /* ---------- water ---------- */

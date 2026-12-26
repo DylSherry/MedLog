@@ -3,7 +3,7 @@ import { type Data, type Option, type Prompt, type Settings, answer, checkInCoun
 import { commit, getData } from './store';
 import { useJust } from './motion';
 import { WaterMeter } from './WaterMeter';
-import { Face, Field, Icon, Seg, Sheet, Strip, longDate, newId, num } from './ui';
+import { Face, Field, Icon, Seg, Sheet, Strip, longDate, newId, num, settle } from './ui';
 
 export const shown = (p: Prompt) => p.options.filter((o) => !o.hidden);
 export const hasFaces = (p: Prompt) => !!p.faces && shown(p).length === 5;
@@ -11,7 +11,7 @@ const save = (c: Parameters<typeof commit>[0]) => { commit(c).catch(() => {}); }
 
 export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (text: string, undo?: () => void) => void }) {
   const [sel, setSel] = useState(today);
-  const [sheet, setSheet] = useState<'' | 'water' | 'prompts' | { add: string }>('');
+  const [sheet, setSheet] = useState<'' | 'water' | 'prompts' | { add: string } | { rate: string; option: string }>('');
   const s = d.settings[0]!, u = s.waterUnit, ml = waterOn(d, sel), c = checkInCount(d, sel);
   const answers = d.checkins.find((x) => x.date === sel)?.answers ?? {};
   const main = s.bottles.find((b) => b.id === s.mainBottle) ?? s.bottles[0], rest = s.bottles.filter((b) => b !== main);
@@ -24,7 +24,13 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
   const pick = (p: Prompt, o: Option) => { setTapped(p.id + sel); save({ checkins: [answer(getData(), sel, p, o.id)] }); };
   const [tapped, setTapped] = useState('');
   const levels = d.checkins.find((x) => x.date === sel)?.levels ?? {};
-  const setLevel = (p: Prompt, o: Option, n: number) => { const x = rate(getData(), sel, p.id, o.id, n); if (x) save({ checkins: [x] }); };
+  // Tapping a symptom logs it and asks how strong it was. Once it's picked, a tap opens the same pop-up to change or remove it.
+  const tap = (p: Prompt, o: Option, picked: boolean) => {
+    if (!rates(p) || o.none) return pick(p, o);
+    if (!picked) pick(p, o);
+    settle(); // so a double tap doesn't also press something in the pop-up
+    setSheet({ rate: p.id, option: o.id });
+  };
 
   return (
     <main>
@@ -55,22 +61,11 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
                   <Seg label={p.text} value={a[0]} options={list.map((o) => [o.id, o.label])} onChange={(id) => pick(p, list.find((o) => o.id === id)!)} />
                 ) : (
                   <div className="chips">
-                    {list.map((o) => <button key={o.id} className="chip" aria-pressed={a.includes(o.id)} onClick={() => pick(p, o)}>{o.label}</button>)}
-                    {p.type === 'multi' && <button className="chip line" onClick={() => setSheet({ add: p.id })}>+ Add</button>}
-                  </div>
-                )}
-                {rates(p) && list.some((o) => a.includes(o.id) && !o.none) && (
-                  <div className="rates">
-                    <small>How strong? 1 is mild, 5 is severe. You can leave this out.</small>
-                    {list.filter((o) => a.includes(o.id) && !o.none).map((o) => {
-                      const v = levels[p.id]?.[o.id] ?? 0;
-                      return (
-                        <div key={o.id} className="rate" role="group" aria-label={`${o.label}, 1 to 5`}>
-                          <span>{o.label}</span>
-                          {[1, 2, 3, 4, 5].map((n) => <button key={n} aria-label={`${o.label}: ${n} of 5`} aria-pressed={v === n} className={n <= v ? 'on' : ''} style={{ '--n': n } as CSSProperties} onClick={() => setLevel(p, o, n)}>{n}</button>)}
-                        </div>
-                      );
+                    {list.map((o) => {
+                      const on = a.includes(o.id), n = on && levels[p.id]?.[o.id];
+                      return <button key={o.id} className="chip" aria-pressed={on} aria-label={n ? `${o.label}, ${n} of 5` : undefined} onClick={() => tap(p, o, on)}>{o.label}{n ? <i className="lvl">{n}</i> : null}</button>;
                     })}
+                    {p.type === 'multi' && <button className="chip line" onClick={() => setSheet({ add: p.id })}>+ Add</button>}
                   </div>
                 )}
               </fieldset>
@@ -80,8 +75,28 @@ export function Trackers({ d, today, toast }: { d: Data; today: string; toast: (
       </section>
       {sheet === 'water' && <WaterSheet s={s} ml={ml} day={sel} label={sel === today ? "Today's total" : `Total for ${longDate(sel)}`} onClose={() => setSheet('')} />}
       {sheet === 'prompts' && <PromptSheet d={d} today={today} onClose={() => setSheet('')} />}
-      {typeof sheet === 'object' && <AddOption p={d.prompts.find((p) => p.id === sheet.add)!} onClose={() => setSheet('')} />}
+      {typeof sheet === 'object' && 'rate' in sheet && (() => {
+        const p = d.prompts.find((p) => p.id === sheet.rate)!, o = p.options.find((o) => o.id === sheet.option)!;
+        return <RateSheet label={o.label} level={levels[p.id]?.[o.id] ?? 0} onClose={() => setSheet('')} onRemove={() => { pick(p, o); setSheet(''); }}
+          onRate={(n) => { const x = rate(getData(), sel, p.id, o.id, n); if (x) save({ checkins: [x] }); }} />;
+      })()}
+      {typeof sheet === 'object' && 'add' in sheet && <AddOption p={d.prompts.find((p) => p.id === sheet.add)!} onClose={() => setSheet('')} />}
     </main>
+  );
+}
+
+function RateSheet({ label, level, onRate, onRemove, onClose }: { label: string; level: number; onRate: (n: number) => void; onRemove: () => void; onClose: () => void }) {
+  const [v, setV] = useState(level), [done, setDone] = useState(false);
+  // The number shows as picked for a moment, then the pop-up closes itself.
+  const go = (n: number) => { if (done) return; setDone(true); setV(n); onRate(n); setTimeout(onClose, 220); };
+  return (
+    <Sheet title={label} onClose={onClose}>
+      <div className="rate" role="group" aria-label="How strong, 1 to 5">
+        {[1, 2, 3, 4, 5].map((n) => <button key={n} aria-label={`${n} of 5`} aria-pressed={v === n} className={n <= v ? 'on' : ''} style={{ '--n': n } as CSSProperties} onClick={() => go(n)}>{n}</button>)}
+        <small>Mild</small><small>Severe</small>
+      </div>
+      <div className="row"><button className="soft" onClick={() => go(0)}>No rating</button><button className="soft" onClick={() => { if (!done) onRemove(); }}>Remove</button></div>
+    </Sheet>
   );
 }
 

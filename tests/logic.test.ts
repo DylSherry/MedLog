@@ -343,7 +343,8 @@ describe('symptom strength', () => {
     expect(L.checkInCount(s.d, T).done).toBe(1);
     expect(s.rate('fatigue', 1)).toEqual({ fatigue: 1 });
     expect(s.rate('fatigue', 4)).toEqual({ fatigue: 4 });
-    expect(s.rate('fatigue', 4)).toBeUndefined();
+    expect(s.rate('fatigue', 4)).toEqual({ fatigue: 4 }); // the same number again keeps it
+    expect(s.rate('fatigue', 0)).toBeUndefined(); // 0 clears it
     expect(s.rate('nausea', 3)).toBeUndefined(); // not picked, so nothing to rate
   });
   it('goes when the symptom does, and leaves the others', () => {
