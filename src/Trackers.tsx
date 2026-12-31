@@ -1,4 +1,4 @@
-import { type CSSProperties, useState } from 'react';
+import { type CSSProperties, useRef, useState } from 'react';
 import { type Data, type Option, type Prompt, type Settings, answer, checkInCount, fromMl, promptsOn, rate, rates, showMl, toMl, waterOn } from './logic';
 import { commit, getData } from './store';
 import { useJust } from './motion';
@@ -109,7 +109,7 @@ function AddOption({ p, onClose }: { p: Prompt; onClose: () => void }) {
     onClose();
   };
   return (
-    <Sheet title="Add an option" onClose={onClose} action={<button className="main" disabled={!v.trim()} onClick={add}>Add</button>}>
+    <Sheet title="Add an option" dirty={!!v.trim()} onClose={onClose} action={<button className="main" disabled={!v.trim()} onClick={add}>Add</button>}>
       <Field label={p.text}><input value={v} maxLength={40} onChange={(e) => set(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} /></Field>
     </Sheet>
   );
@@ -139,8 +139,9 @@ function WaterSheet({ s, ml, day, label, onClose }: { s: Settings; ml: number; d
     });
     onClose();
   };
+  const state = JSON.stringify([u, goal, total, main, rows]), first = useRef(state);
   return (
-    <Sheet title="Water" onClose={onClose} action={<>{wrong && <p className="error" role="alert">Check the amounts. Each must be more than 0 and at most {showMl(LIMIT, u)}.</p>}<button className="main" disabled={wrong} onClick={done}>Save</button></>}>
+    <Sheet title="Water" dirty={state !== first.current} onClose={onClose} action={<>{wrong && <p className="error" role="alert">Check the amounts. Each must be more than 0 and at most {showMl(LIMIT, u)}.</p>}<button className="main" disabled={wrong} onClick={done}>Save</button></>}>
       <Seg label="Unit" value={u} options={[['ml', 'ml'], ['L', 'Litres'], ['fl oz', 'fl oz']]} onChange={swap} />
       <Field label={`Daily goal (${u})`}><input inputMode="decimal" value={goal} placeholder="No goal" onChange={(e) => setGoal(e.target.value)} /></Field>
       <fieldset className="rows">
@@ -174,8 +175,9 @@ function PromptSheet({ d, today, onClose }: { d: Data; today: string; onClose: (
     save({ prompts: [...kept, ...gone] });
     onClose();
   };
+  const state = JSON.stringify(list), first = useRef(state);
   return (
-    <Sheet title="Check-in questions" onClose={onClose} action={<>{!ok && <p className="error" role="alert">Each question needs its text and at least one option.</p>}<button className="main" disabled={!ok} onClick={done}>Save</button></>}>
+    <Sheet title="Check-in questions" dirty={state !== first.current} onClose={onClose} action={<>{!ok && <p className="error" role="alert">Each question needs its text and at least one option.</p>}<button className="main" disabled={!ok} onClick={done}>Save</button></>}>
       {list.map((p, n) => (
         <fieldset className="rows group" key={p.id}>
           <legend>Question {n + 1}, {p.type === 'single' ? 'pick one' : 'pick any'}</legend>

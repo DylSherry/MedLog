@@ -38,14 +38,14 @@ export function LinkSheet({ onClose, toast }: { onClose: () => void; toast: (t: 
 
   if (!l) return (
     <Sheet title="Reminders and backup" onClose={onClose} action={<><Err at="connect" /><button className="main" disabled={!code.trim() || !!busy} onClick={() => go('connect', async () => { await connect(code); setCode(''); })}>{busy ? 'Connecting…' : 'Connect'}</button></>}>
-      <p className="lead">Connect to your family's Raspberry Pi for dose reminders and a locked weekly backup.</p>
+      <p className="lead">Connect to your home server for dose reminders and a locked weekly backup.</p>
       <Field label="Connection code" hint="It starts with medlog1. Treat it like a password."><textarea className="code" rows={4} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} /></Field>
     </Sheet>
   );
 
   return (
     <Sheet title="Reminders and backup" onClose={onClose}>
-      {l.problem === 'access' && <p className="error" role="alert">The Pi no longer accepts this connection. Disconnect below, then connect with a new code.</p>}
+      {l.problem === 'access' && <p className="error" role="alert">Your home server no longer accepts this connection. Disconnect below, then connect with a new code.</p>}
       <section className="rows">
         <h3>Reminders</h3>
         {canRemind() ? <Switch on={l.remind} busy={!!busy} title="Dose reminders" hint="Shows the time only, never what you take" onChange={() => go('remind', l.remind ? remindersOff : remindersOn)} />
@@ -81,13 +81,13 @@ export function LinkSheet({ onClose, toast }: { onClose: () => void; toast: (t: 
           : ask ? <form className="rows" onSubmit={(e) => { e.preventDefault(); choose(ask, pass); }}>
             <Field label={`Password for ${when(ask.at)}`}><input type="password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} /></Field>
             <button className="main" disabled={!pass || !!busy}>{busy ? 'Opening…' : 'Open backup'}</button><button type="button" className="text wide" onClick={() => setAsk(null)}>Cancel</button></form>
-            : list ? (list.length ? list.map((b) => <button key={b.id} className="link" disabled={!!busy} onClick={() => choose(b)}><span className="grow"><b>{when(b.at)}</b></span><Icon n="right" size={18} /></button>) : <p className="lead">There are no backups on the Pi yet.</p>)
-              : <button className="soft" disabled={!!busy} onClick={() => go('restore', async () => setList(await listBackups()))}>{busy === 'restore' ? 'Looking…' : 'See backups on the Pi'}</button>}
+            : list ? (list.length ? list.map((b) => <button key={b.id} className="link" disabled={!!busy} onClick={() => choose(b)}><span className="grow"><b>{when(b.at)}</b></span><Icon n="right" size={18} /></button>) : <p className="lead">There are no backups on your home server yet.</p>)
+              : <button className="soft" disabled={!!busy} onClick={() => go('restore', async () => setList(await listBackups()))}>{busy === 'restore' ? 'Looking…' : 'See saved backups'}</button>}
         <Err at="restore" />
       </section>
 
-      {sure ? <div className="confirm"><p>Disconnect? Reminders and weekly backups stop. Your data here and the backups on the Pi stay.</p><div className="row"><button className="soft" onClick={() => setSure(false)}>Stay connected</button><button className="soft warn" onClick={() => go('off', disconnect)}>Disconnect</button></div></div>
-        : <button className="text wide warn" onClick={() => setSure(true)}>Disconnect from the Pi</button>}
+      {sure ? <div className="confirm"><p>Disconnect? Reminders and weekly backups stop. Your data here and the saved backups stay.</p><div className="row"><button className="soft" onClick={() => setSure(false)}>Stay connected</button><button className="soft warn" onClick={() => go('off', disconnect)}>Disconnect</button></div></div>
+        : <button className="text wide warn" onClick={() => setSure(true)}>Disconnect from your home server</button>}
     </Sheet>
   );
 }

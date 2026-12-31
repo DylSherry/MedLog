@@ -32,11 +32,13 @@ it('as-needed doses never cause reminders', () => {
   const d = data(med()), c = addOneOff(d, 'Painkiller', 1, 'tablet', T, '08:30', 'k');
   expect(reminders({ ...d, doses: [...d.doses, ...c.doses], settings: c.settings }, T, now, true)).toEqual(reminders(d, T, now, true));
 });
-it('warns once, the morning after stock reaches its warning level', () => {
+it('warns once, on the day a week is left, however often it is taken', () => {
   const s = (m: Med, on = true) => reminders(data(m), T, now, on).filter((x) => x.kind === 'stock').map((x) => at(x.at));
-  expect(s(med({ stock: 9, schedule: { type: 'daily', times: ['20:00'] } }))).toEqual(['26/12 10:00']); // 8 after today, 7 after tomorrow
+  expect(s(med({ stock: 11, schedule: { type: 'daily', times: ['20:00'] } }))).toEqual(['27/12 10:00']); // lasts until 3 January
+  expect(s(med({ stock: 22 }))).toEqual(['27/12 10:00']); // twice a day, same day
+  expect(s(med({ stock: 11, lowDays: 3, schedule: { type: 'daily', times: ['20:00'] } }))).toEqual(['31/12 10:00']);
   expect(s(med({ stock: 5 }))).toEqual([]); // already low, and shown in the app
-  expect(s(med({ stock: 9 }), false)).toEqual([]);
+  expect(s(med({ stock: 21 }), false)).toEqual([]);
 });
 
 it('locked backups open only with the right password', async () => {

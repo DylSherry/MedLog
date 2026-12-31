@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import { dateOf, timeOf } from './logic';
 import { commit, refreshDoses, setErrorHandler, useData } from './store';
 import { JoinSheet } from './FamilyApp';
@@ -10,7 +10,9 @@ import { Logbook } from './Logbook';
 import { Overview } from './Overview';
 import { SettingsSheet } from './SettingsSheet';
 import { ThemeSheet } from './ThemeSheet';
-import { applyTheme, readTheme } from './theme';
+import { useLook } from './look';
+import { BackupSheet } from './BackupSheet';
+import { SummarySheet } from './SummarySheet';
 import { Trackers } from './Trackers';
 import { Icon, useNow } from './ui';
 
@@ -21,7 +23,7 @@ type Toast = { text: string; undo?: () => void; n: number };
 export function App() {
   const d = useData(), now = useNow(), today = dateOf(now), time = timeOf(now);
   const [tab, setTab] = useState<Tab>('home');
-  const [settings, setSettings] = useState<'' | 'main' | 'colours' | 'link' | 'family'>('');
+  const [settings, setSettings] = useState<'' | 'main' | 'colours' | 'link' | 'family' | 'file' | 'summary'>('');
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<Toast | null>(null);
   const timer = useRef(0);
@@ -30,7 +32,22 @@ export function App() {
     setNote({ text, undo, n: Date.now() });
     timer.current = window.setTimeout(() => setNote(null), 5000);
   }, []);
-  const go = (t: Tab) => { setTab(t); setNote(null); window.scrollTo(0, 0); };
+  const [what, setWhat] = useState<'all' | 'doses'>('all');
+  // Tapping a reminder brings up the dose it's about, or the stock. It never throws away something half-typed.
+  const [jump, setJump] = useState(0);
+  useEffect(() => {
+    const open = (to: string) => {
+      if (!['dose', 'stock', 'buy'].includes(to) || document.querySelector('dialog[data-dirty]')) return;
+      setSettings(''); setAdding(false); setTab(to === 'dose' ? 'home' : 'pill'); setNote(null); setJump((n) => n + 1); window.scrollTo(0, 0);
+    };
+    const hash = () => { const to = location.hash.slice(1); if (to) { history.replaceState(null, '', location.pathname); open(to); } };
+    const msg = (e: MessageEvent) => { if (typeof e.data?.open === 'string') open(e.data.open); };
+    hash();
+    window.addEventListener('hashchange', hash);
+    navigator.serviceWorker?.addEventListener('message', msg);
+    return () => { window.removeEventListener('hashchange', hash); navigator.serviceWorker?.removeEventListener('message', msg); };
+  }, []);
+  const go = (t: Tab) => { setWhat('all'); setTab(t); setNote(null); window.scrollTo(0, 0); };
 
   // Opening the app again after a minute or more fills the rings again. A quick switch between apps doesn't.
   const [opens, setOpens] = useState(0), left = useRef(0);
@@ -42,20 +59,21 @@ export function App() {
     document.addEventListener('visibilitychange', f);
     return () => document.removeEventListener('visibilitychange', f);
   }, []);
-  const theme = d.settings[0]!.theme;
-  useLayoutEffect(() => applyTheme(readTheme(theme), tab), [theme, tab]);
+  useLook(d.settings[0]!, tab);
   useEffect(() => setErrorHandler(() => toast("That wasn't saved. Please try again.")), [toast]);
   useEffect(() => { refreshDoses().catch(() => {}); }, [today]);
 
   if (!d.settings[0]!.name && !welcomed()) return <Welcome />;
   return (
     <>
-      {tab === 'home' && <Home key={today} opens={opens} d={d} today={today} time={time} go={go} toast={toast} onSettings={() => setSettings('main')} onLink={() => setSettings('link')} onAddMed={() => { go('pill'); setAdding(true); }} />}
-      {tab === 'log' && <Logbook key={today} d={d} today={today} />}
+      {tab === 'home' && <Home key={today} opens={opens} d={d} today={today} time={time} go={go} toast={toast} onSettings={() => setSettings('main')} onLink={() => setSettings('link')} jump={jump} onDoses={() => { go('chart'); setWhat('doses'); }} onAddMed={() => { go('pill'); setAdding(true); }} />}
+      {tab === 'log' && <Logbook key={today} d={d} today={today} toast={toast} />}
       {tab === 'track' && <Trackers key={today} d={d} today={today} toast={toast} />}
-      {tab === 'pill' && <Inventory d={d} today={today} time={time} adding={adding} setAdding={setAdding} />}
-      {tab === 'chart' && <Overview key={today} d={d} today={today} />}
-      {settings === 'main' && <SettingsSheet d={d} today={today} toast={toast} onClose={() => setSettings('')} onColours={() => setSettings('colours')} onLink={() => setSettings('link')} onFamily={() => setSettings('family')} />}
+      {tab === 'pill' && <Inventory d={d} today={today} time={time} adding={adding} setAdding={setAdding} toast={toast} />}
+      {tab === 'chart' && <Overview key={today} d={d} today={today} first={what} onSummary={() => setSettings('summary')} />}
+      {settings === 'main' && <SettingsSheet d={d} toast={toast} onClose={() => setSettings('')} onColours={() => setSettings('colours')} onLink={() => setSettings('link')} onFamily={() => setSettings('family')} onFile={() => setSettings('file')} onSummary={() => setSettings('summary')} />}
+      {settings === 'file' && <BackupSheet d={d} today={today} toast={toast} onClose={() => setSettings('')} />}
+      {settings === 'summary' && <SummarySheet d={d} today={today} onClose={() => setSettings('')} />}
       {settings === 'family' && <FamilySheet onClose={() => setSettings('')} onLink={() => setSettings('link')} toast={toast} />}
       {settings === 'link' && <LinkSheet toast={toast} onClose={() => setSettings('')} />}
       {settings === 'colours' && <ThemeSheet onClose={() => setSettings('')} />}
@@ -78,7 +96,7 @@ function Welcome() {
     <main className="welcome">
       <img src="./icon-192.png" alt="" width="84" height="84" />
       <h1>Welcome to MedLog</h1>
-      <p className="lead">Keep track of your medication, how you feel and your water. Everything stays on this phone.</p>
+      <p className="lead">Keep track of your medicine, how you feel and your water. Everything stays on this phone.</p>
       <form onSubmit={(e) => { e.preventDefault(); start(); }}>
         <label className="field"><span>What's your name? (optional)</span><input value={name} maxLength={30} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>
         <button className="main">Start</button>

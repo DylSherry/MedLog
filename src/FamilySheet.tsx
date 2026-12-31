@@ -8,14 +8,14 @@ export function FamilySheet({ onClose, onLink, toast }: { onClose: () => void; o
   const l = useLink(), meds = useData().meds.filter((m) => !m.removed).sort((a, b) => a.name.localeCompare(b.name));
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [sure, setSure] = useState(false), [code, setCode] = useState(false);
   const go = async (f: () => Promise<unknown>) => { setBusy(true); setError(''); try { await f(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
-  const what = <ul className="points"><li><b>They can see:</b> each medicine's name, how much is left, when to buy more, and which of today's scheduled doses you've taken or missed.</li><li><b>They can't see:</b> your logbook, mood, symptoms, water, or anything you take as needed.</li></ul>;
+  const what = <ul className="points"><li><b>They can see:</b> each medicine's name, how much is left, when to buy more and how much, and which of today's scheduled doses you've taken or missed.</li><li><b>They can't see:</b> your logbook, mood, symptoms, water, your notes, or anything you take as needed.</li></ul>;
   const Err = () => (error ? <p className="error" role="alert">{error}</p> : null);
 
-  if (!l) return <Sheet title="Family view" onClose={onClose} action={<button className="main" onClick={onLink}>Connect to the Pi</button>}><p className="lead">Let someone who buys your medicine see what's running low. It works through your family's Raspberry Pi, so connect to that first.</p>{what}</Sheet>;
+  if (!l) return <Sheet title="Family view" onClose={onClose} action={<button className="main" onClick={onLink}>Connect your home server</button>}><p className="lead">Let someone who buys your medicine see what's running low. It works through your home server, so connect to that first.</p>{what}</Sheet>;
   if (!l.family) return (
     <Sheet title="Family view" onClose={onClose} action={<><Err /><button className="main" disabled={busy} onClick={() => go(shareOn)}>{busy ? 'Turning on…' : 'Start sharing'}</button></>}>
       <p className="lead">Let someone who buys your medicine see what's running low.</p>{what}
-      <p className="lead">You can hide any medicine, and stop sharing whenever you like. The list is locked, so the Pi can't read it.</p>
+      <p className="lead">You can hide any medicine, and stop sharing whenever you like. The list is locked, so the server can't read it.</p>
     </Sheet>
   );
   const text = familyCode(l);

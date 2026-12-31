@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, refillDays } from '../src/logic';
+import { type Data, type Med, addDays, firstData, isLow, lowDaysOf, monthOf, readBackup, makeBackup, refillDays, topic } from '../src/logic';
 
 const T = '2026-12-31', x = (name: string, by: string | null) => ({ name, by });
 const plan = (...l: ReturnType<typeof x>[]) => refillDays(l, T).map((g) => [g.day, g.items.map((i) => i.name).join('')]);
@@ -22,4 +22,44 @@ describe('refill days', () => {
     expect(days.flatMap((d) => d.items)).toHaveLength(60);
     for (const d of days) for (const i of d.items) expect(d.day <= i.by!).toBe(true);
   });
+});
+
+const med = (o: Partial<Med> = {}): Med => ({ id: 'm', name: 'Iron', dose: 1, unit: 'tablet', stock: 30, lowAt: 7, start: T, through: T, schedule: { type: 'daily', times: ['08:00'] }, ...o });
+const data = (m: Med): Data => ({ ...firstData(T), meds: [m] });
+const low = (o: Partial<Med>) => { const m = med(o); return isLow(data(m), m, T); };
+
+describe('running low', () => {
+  it('goes by days left, not by the number of tablets', () => {
+    const four = { dose: 2, schedule: { type: 'daily' as const, times: ['08:00', '20:00'] } };
+    expect(low({ stock: 9, ...four })).toBe(true); // two days, though more than 7 tablets
+    expect(low({ stock: 28, ...four })).toBe(true); // a week
+    expect(low({ stock: 32, ...four })).toBe(false);
+    expect(low({ stock: 3, schedule: { type: 'interval', times: ['08:00'], every: 30 } })).toBe(false); // months
+    expect(low({ stock: 0, schedule: { type: 'interval', times: ['08:00'], every: 30 } })).toBe(true);
+  });
+  it('never warns later than the level she once chose in tablets', () => {
+    expect(lowDaysOf(med())).toBe(7);
+    expect(lowDaysOf(med({ lowAt: 20 }))).toBe(20);
+    expect(lowDaysOf(med({ lowAt: 20, dose: 2 }))).toBe(10);
+    expect(lowDaysOf(med({ lowAt: 2 }))).toBe(7);
+    expect(lowDaysOf(med({ lowAt: 20, lowDays: 3 }))).toBe(3);
+  });
+});
+
+it('works out what 30 days use, in whole units', () => {
+  expect(monthOf(med(), T)).toBe(30);
+  expect(monthOf(med({ dose: 2, schedule: { type: 'daily', times: ['08:00', '20:00'] } }), T)).toBe(120);
+  expect(monthOf(med({ dose: 0.5, schedule: { type: 'interval', times: ['08:00'], every: 2 } }), T)).toBe(8);
+  expect(monthOf(med({ schedule: { type: 'cycle', times: ['08:00'], on: 2, off: 1 } }), T)).toBe(20);
+});
+
+it('backups keep notes, warnings and the usual refill, and old ones still open', () => {
+  const m = med({ note: 'With food', lowDays: 10, lastFill: 30 });
+  expect(readBackup(JSON.stringify(makeBackup(data(m), T))).data.meds).toEqual([m]);
+  expect(readBackup(JSON.stringify(makeBackup(data(med()), T))).data.meds).toEqual([med()]);
+  expect(() => readBackup(JSON.stringify(makeBackup(data({ ...med(), note: 5 as never }), T)))).toThrow('damaged');
+});
+
+it('turns questions into headings', () => {
+  expect(['How did you feel today?', 'Energy level today?', 'Any symptoms today?', 'Did you nap?'].map(topic)).toEqual(['How you felt', 'Energy level', 'Symptoms', 'Did you nap?']);
 });

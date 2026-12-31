@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AboutApp } from './AboutApp';
 import { type View, alertsOff, alertsOn, cancelBought, join, leave, markBought, refresh, testAlert } from './family';
 import { canRemind } from './link';
@@ -7,7 +7,7 @@ import { RefillDay, dateText, useOrder } from './RefillDay';
 import type { Share } from './share';
 import { useData } from './store';
 import { ThemeSheet } from './ThemeSheet';
-import { applyTheme, readTheme } from './theme';
+import { useLook } from './look';
 import { Field, Icon, Sheet, count, num, shortDate, useNow } from './ui';
 
 export function JoinSheet({ onClose }: { onClose: () => void }) {
@@ -25,8 +25,7 @@ export function FamilyApp({ view }: { view: View }) {
   const now = useNow(), today = dateOf(now), time = timeOf(now), s = view.share;
   const [sheet, setSheet] = useState<'' | 'settings' | 'colours'>(''), [buy, setBuy] = useState<Share['meds'][number] | null>(null);
   const [error, setError] = useState(''), [note, setNote] = useState(''), timer = useRef(0);
-  const theme = useData().settings[0]!.theme;
-  useLayoutEffect(() => applyTheme(readTheme(theme)), [theme]);
+  useLook(useData().settings[0]!, 'home');
   const toast = useCallback((t: string) => { clearTimeout(timer.current); setNote(t); timer.current = window.setTimeout(() => setNote(''), 5000); }, []);
   const load = useCallback(() => { refresh().then(() => setError(''), (e) => setError((e as Error).message)); }, []);
   useEffect(() => {
@@ -45,7 +44,7 @@ export function FamilyApp({ view }: { view: View }) {
     const waiting = view.bought.filter((b) => b.medId === m.id), out = !!m.buyBy && m.buyBy <= today;
     return (
       <li key={m.id}>
-        <span className="grow"><b>{m.name}</b><small>{count(m.stock, m.unit)} left. {m.buyBy === null ? 'Enough for over two years' : out ? 'Needed now' : `Buy by ${dateText(m.buyBy, today)}`}</small>
+        <span className="grow"><b>{m.name}</b><small>{count(m.stock, m.unit)} left. {m.buyBy === null ? 'Enough for over two years' : out ? 'Needed now' : `Lasts until ${dateText(m.buyBy, today)}`}</small>
           {waiting.map((b) => <small key={b.id} className="wait">{count(b.n, b.unit)} bought, waiting to be added <button className="text" onClick={() => cancelBought(b.id).catch((e) => toast((e as Error).message))}>Undo</button></small>)}</span>
         {!waiting.length && <button className={`chip ${next?.items.includes(m) ? 'on' : ''}`} aria-label={`Bought ${m.name}`} onClick={() => setBuy(m)}>Bought</button>}
       </li>
@@ -92,8 +91,8 @@ function BuySheet({ m, onClose, toast }: { m: Share['meds'][number]; onClose: ()
     try { await markBought({ medId: m.id, name: m.name, unit: m.unit, n, at: Date.now() }); toast('Marked as bought'); onClose(); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   return (
-    <Sheet title={`Bought ${m.name}`} onClose={onClose} action={<>{error && <p className="error" role="alert">{error}</p>}<button className="main" disabled={!ok || busy} onClick={go}>{busy ? 'Saving…' : 'Mark as bought'}</button></>}>
-      <Field label={`How many ${count(2, m.unit).slice(2)}?`} hint="The total, not the number of boxes."><input inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} /></Field>
+    <Sheet title={`Bought ${m.name}`} onClose={onClose} dirty={!!v.trim() && !busy} action={<>{error && <p className="error" role="alert">{error}</p>}<button className="main" disabled={!ok || busy} onClick={go}>{busy ? 'Saving…' : 'Mark as bought'}</button></>}>
+      <Field label={`How many ${count(2, m.unit).slice(2)}?`} hint={`The total, not the number of boxes.${m.need ? ` 30 days is ${count(m.need, m.unit)}.` : ''}`}><input inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} /></Field>
       <p className="lead">It joins the stock once it's been checked and added on the other phone.</p>
     </Sheet>
   );
@@ -108,7 +107,7 @@ function FamilySettings({ view, onClose, onColours, toast }: { view: View; onClo
         : <p className="lead">Alerts only work when you open MedLog from its Home Screen icon.</p>)}
       {view.alerts && <button className="soft" disabled={busy} onClick={() => go(async () => { await testAlert(); toast('Lock your phone. A test comes in 5 seconds.'); })}>Send a test alert</button>}
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="link" onClick={onColours}><span className="grow"><b>Colours</b><small>Change how MedLog looks</small></span><span className="peek" aria-hidden="true"><i /><i /><i /></span><Icon n="right" size={18} /></button>
+      <button className="link" onClick={onColours}><span className="grow"><b>Colours and text</b><small>Dark mode, colours and text size</small></span><span className="peek" aria-hidden="true"><i /><i /><i /></span><Icon n="right" size={18} /></button>
       <AboutApp toast={toast} />
       {sure ? <div className="confirm"><p>Leave the family view? The list goes from this phone. You'll need the code to join again.</p><div className="row"><button className="soft" onClick={() => setSure(false)}>Stay</button><button className="soft warn" onClick={() => go(leave)}>Leave</button></div></div>
         : <button className="text wide warn" onClick={() => setSure(true)}>Leave the family view</button>}

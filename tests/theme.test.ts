@@ -6,14 +6,19 @@ const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sor
 
 it('text is readable in every combination', () => {
   const names = Object.keys(COLOURS) as Colour[], poor: string[] = [];
-  for (const main of names) for (const accent of names) for (const bg of ['grey', ...names] as Backdrop[]) for (const each of [false, true]) for (const tab of ['home', 'log', 'track', 'pill', 'chart'] as Tab[]) {
-    const v = themeVars({ main, accent, bg, each }, tab);
-    for (const [f, b] of [['--priInk', '--pri'], ['--accInk', '--acc'], ['--accInk', '--navOn'], ['--priInk', '--bg'], ['--ink', '--bg'], ['--ink', '--track'], ['--mut', '--bg'], ['--mut', '--track'], ['--lowInk', '--low'], ['--pri', '--priInk']] as const)
-      if (contrast(v[f]!, v[b]!) < 4.5) poor.push(`${main}/${accent}/${bg} ${f} on ${b} ${contrast(v[f]!, v[b]!).toFixed(2)}`);
-    for (const f of ['--ink', '--mut', '--lowInk', '--priInk']) if (contrast(v[f]!, '#ffffff') < 4.5) poor.push(`${bg} ${f} on card`);
-    if (contrast('#6c5414', v['--dueHero']!) < 4.5) poor.push('due tag');
+  for (const main of names) for (const accent of names) for (const bg of ['grey', ...names] as Backdrop[]) for (const each of [false, true]) for (const tab of ['home', 'log', 'track', 'pill', 'chart'] as Tab[]) for (const dark of [false, true]) {
+    const v = themeVars({ main, accent, bg, each }, tab, dark);
+    for (const [f, b] of [['--priInk', '--pri'], ['--accInk', '--acc'], ['--accInk', '--navOn'], ['--priInk', '--bg'], ['--ink', '--bg'], ['--ink', '--track'], ['--mut', '--bg'], ['--mut', '--track'], ['--lowInk', '--low'], ['--pri', '--priInk'], ['--okInk', '--ok'], ['--dueInk', '--due'], ['--toastInk', '--priInk'], ['--accInk', '--card'], ['--ink', '--ok']] as const)
+      if (contrast(v[f]!, v[b]!) < 4.5) poor.push(`${dark ? 'dark ' : ''}${main}/${accent}/${bg} ${f} on ${b} ${contrast(v[f]!, v[b]!).toFixed(2)}`);
+    for (const f of ['--ink', '--mut', '--lowInk', '--priInk']) if (contrast(v[f]!, v['--card']!) < 4.5) poor.push(`${dark ? 'dark ' : ''}${bg} ${f} on card`);
+    if (contrast(v['--dueInk']!, v['--dueHero']!) < 4.5) poor.push('due tag');
   }
   expect([...new Set(poor)]).toEqual([]);
+});
+
+it('dark is dusky, never black', () => {
+  const all = [DEFAULT, ...MIXES.map(([, m]) => m)].map((t) => themeVars(t, 'home', true));
+  for (const v of all) { expect(v['--bg']).not.toBe('#000000'); expect(lum(v['--bg']!)).toBeGreaterThan(0.005); expect(lum(v['--card']!)).toBeGreaterThan(lum(v['--bg']!)); }
 });
 
 it('lavender is exactly the original design', () => {

@@ -1,5 +1,5 @@
 import { type CSSProperties, type ReactNode, useMemo, useState } from 'react';
-import { type Data, type Dose, type Prompt, addDays, checkInCount, daysBetween, fromMl, oneOffTotals, promptsOn, range, showMl, weekday } from './logic';
+import { type Data, type Dose, type Prompt, addDays, checkInCount, daysBetween, fromMl, oneOffTotals, promptsOn, range, showMl, topic, weekday } from './logic';
 import { hasFaces } from './Trackers';
 import { DAY, Face, Icon, Seg, Sheet, count, doseText, longDate, month, shortDate } from './ui';
 
@@ -7,8 +7,8 @@ type What = 'all' | 'doses' | 'mood' | 'water';
 type Bar = { label: string; parts: { v: number; c: string }[] };
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 
-export function Overview({ d, today }: { d: Data; today: string }) {
-  const [what, setWhat] = useState<What>('all');
+export function Overview({ d, today, first, onSummary }: { d: Data; today: string; first: What; onSummary: () => void }) {
+  const [what, setWhat] = useState<What>(first);
   const [view, setView] = useState<'charts' | 'calendar' | 'summary'>('charts');
   const [span, setSpan] = useState<'7' | '30' | '90' | 'custom'>('7');
   const [from, setFrom] = useState(addDays(today, -13));
@@ -40,28 +40,32 @@ export function Overview({ d, today }: { d: Data; today: string }) {
   const label = (g: string[]) => (days.length <= 7 ? DAY[weekday(g[0]!)]! : shortDate(g[0]!));
   const per = step === 1 ? 'each day' : 'each week';
 
-  const doseBars: Bar[] = groups.map((g) => { const q = g.flatMap((y) => x.doses.get(y) ?? []), c = (k: string) => q.filter((y) => !y.extra && y.state === k).length; return { label: label(g), parts: [{ v: c('taken'), c: 'var(--med)' }, { v: c('missed'), c: 'var(--low)' }, { v: c('unmarked'), c: 'var(--rest)' }, { v: q.filter((y) => y.extra && !y.asNeeded).length, c: 'var(--extra)' }] }; });
+  // A line through every day of a month is mostly noise, so beyond two weeks it shows weekly averages.
+  const lines = days.length <= 14 ? days.map((y) => [y]) : Array.from({ length: Math.ceil(days.length / 7) }, (_, i) => { const end = days.length - (Math.ceil(days.length / 7) - i - 1) * 7; return days.slice(Math.max(0, end - 7), end); });
+  const linePer = days.length <= 14 ? 'each day' : 'average each week';
+
+  const doseBars: Bar[] = groups.map((g) => { const q = g.flatMap((y) => x.doses.get(y) ?? []), c = (k: string) => q.filter((y) => !y.extra && y.state === k).length; return { label: label(g), parts: [{ v: c('taken'), c: 'var(--med)' }, { v: c('missed'), c: 'var(--missed)' }, { v: c('unmarked'), c: 'var(--rest)' }, { v: q.filter((y) => y.extra && !y.asNeeded).length, c: 'var(--extra)' }] }; });
   const waterBars: Bar[] = groups.map((g) => { const q = g.map((y) => x.water.get(y) ?? 0).filter(Boolean); return { label: label(g), parts: [{ v: q.length ? fromMl(q.reduce((p, r) => p + r, 0) / q.length, u) : 0, c: 'var(--water)' }] }; });
   const level = (p: Prompt, o: string) => { const l = days.map((y) => x.levels.get(y)?.[p.id]?.[o]).filter((v) => v !== undefined); return l.length ? Math.round((l.reduce((q, v) => q + v, 0) / l.length) * 10) / 10 : null; };
   const tally = (p: Prompt) => p.options.map((o) => ({ o, n: days.filter((y) => x.answers.get(y)?.[p.id]?.includes(o.id)).length })).filter((r) => r.n).sort((q, r) => r.n - q.n);
 
   return (
     <main>
-      <header className="head"><div><h1>Overview</h1><span className="sub">{shortDate(a)} to {shortDate(b)} {b.slice(0, 4)}</span></div></header>
+      <header className="head wrap"><div><h1>Overview</h1><span className="sub">{shortDate(a)} to {shortDate(b)} {b.slice(0, 4)}</span></div>
+        <label className="pick"><select aria-label="What to show" value={what} onChange={(e) => setWhat(e.target.value as What)}><option value="all">Everything</option><option value="doses">Doses</option><option value="mood">Symptoms & mood</option><option value="water">Water</option></select><Icon n="right" size={16} /></label></header>
       <section className="controls">
         <Seg label="Time range" value={span} options={[['7', 'Week'], ['30', 'Month'], ['90', '3 months'], ['custom', 'Custom']]} onChange={setSpan} />
         {span === 'custom' && <div className="two"><label className="field"><span>From</span><input type="date" value={from} max={today} onChange={(e) => setFrom(e.target.value)} /></label><label className="field"><span>To</span><input type="date" value={to} max={today} onChange={(e) => setTo(e.target.value)} /></label></div>}
-        <div className="chips tight" role="group" aria-label="What to show">{([['all', 'All'], ['doses', 'Doses'], ['mood', 'Symptoms & mood'], ['water', 'Water']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={what === k} onClick={() => setWhat(k)}>{l}</button>)}</div>
         <Seg label="View" value={view} options={[['charts', 'Charts'], ['calendar', 'Calendar'], ['summary', 'Summary']]} onChange={setView} />
       </section>
 
       {view === 'charts' && <section className="block" key={span === 'custom' ? 'custom' : span}>
         {show('doses') && <Panel title="Doses" sub={per} none={!every1.length && 'No doses in this time.'}>
           <Bars bars={doseBars} say={`${taken} taken, ${missed} missed`} />
-          <Legend items={[['var(--med)', 'Taken'], ['var(--low)', 'Missed'], ['var(--rest)', 'Not marked'], ...(extras ? [['var(--extra)', 'Extra'] as [string, string]] : [])]} /></Panel>}
+          <Legend items={[['var(--med)', 'Taken'], ['var(--missed)', 'Missed'], ['var(--rest)', 'Not marked'], ...(extras ? [['var(--extra)', 'Extra'] as [string, string]] : [])]} /></Panel>}
         {show('doses') && needed.length > 0 && <Panel title="As needed" sub="times taken"><Counts color="var(--extra)" rows={needed.map((r) => [r.name, r.times])} /></Panel>}
-        {show('mood') && (prompts.length ? prompts.map((p) => <Panel key={p.id} title={p.text} sub={p.type === 'multi' ? 'number of days' : per}>
-          {p.type === 'single' ? <Levels p={p} groups={groups} label={label} get={(y) => x.answers.get(y)?.[p.id]?.[0]} /> : <><Counts rows={tally(p).map((r) => [r.o.label, r.n])} /><Strengths p={p} rows={tally(p).map((r) => ({ o: r.o, avg: level(p, r.o.id) })).filter((r) => r.avg !== null)} groups={groups} label={label} get={(y, o) => x.levels.get(y)?.[p.id]?.[o]} /></>}</Panel>)
+        {show('mood') && (prompts.length ? prompts.map((p) => <Panel key={p.id} title={topic(p.text)} sub={p.type === 'multi' ? 'number of days' : linePer}>
+          {p.type === 'single' ? <Levels p={p} groups={lines} label={label} get={(y) => x.answers.get(y)?.[p.id]?.[0]} /> : <><Counts rows={tally(p).map((r) => [r.o.label, r.n])} /><Strengths p={p} rows={tally(p).map((r) => ({ o: r.o, avg: level(p, r.o.id) })).filter((r) => r.avg !== null)} groups={lines} label={label} get={(y, o) => x.levels.get(y)?.[p.id]?.[o]} /></>}</Panel>)
           : <Panel title="Symptoms and mood" none="No check-ins in this time." />)}
         {show('water') && <Panel title="Water" sub={step === 1 ? `${u}, each day` : `${u}, daily average each week`} none={!total && 'No water logged in this time.'}>
           <Bars bars={waterBars} goal={s.goal ? fromMl(s.goal, u) : undefined} say={`${showMl(total, u)} in total`} />
@@ -89,12 +93,13 @@ export function Overview({ d, today }: { d: Data; today: string }) {
         {show('mood') && <Panel title="Symptoms and mood" none={!prompts.length && 'No check-ins in this time.'}>
           <Stats rows={[['Complete check-ins', `${full} of ${count(days.length, 'day')}`], ...prompts.flatMap((p): [string, string, string?][] => {
             const t = tally(p).filter((r) => !r.o.none), none = tally(p).find((r) => r.o.none);
-            if (p.type === 'multi') return [[p.text, t.length ? t.slice(0, 3).map((r) => { const v = level(p, r.o.id); return `${r.o.label} (${count(r.n, 'day')}${v === null ? '' : `, average ${v} of 5`})`; }).join(', ') : 'None'], ...(none ? [[`Days with "${none.o.label}"`, String(none.n)] as [string, string]] : [])];
+            if (p.type === 'multi') return [[topic(p.text), t.length ? t.slice(0, 3).map((r) => { const v = level(p, r.o.id); return `${r.o.label} (${count(r.n, 'day')}${v === null ? '' : `, average ${v} of 5`})`; }).join(', ') : 'None'], ...(none ? [[`Days with "${none.o.label}"`, String(none.n)] as [string, string]] : [])];
             const got = days.map((y) => p.options.findIndex((o) => o.id === x.answers.get(y)?.[p.id]?.[0])).filter((i) => i >= 0);
-            return [[p.text, `${p.options[Math.round(got.reduce((q, r) => q + r, 0) / got.length)]?.label} on average`, `Most often: ${t[0]?.o.label ?? none?.o.label}`]];
+            return [[topic(p.text), `${p.options[Math.round(got.reduce((q, r) => q + r, 0) / got.length)]?.label} on average`, `Most often: ${t[0]?.o.label ?? none?.o.label}`]];
           })]} /></Panel>}
         {show('water') && <Panel title="Water" none={!total && 'No water logged in this time.'}><Stats rows={[['Total', showMl(total, u)], ['Average', showMl(total / (wet.length || 1), u), `over ${count(wet.length, 'day')} logged`], ...(s.goal ? [['Goal reached', `${drank.filter((q) => q >= s.goal!).length} of ${count(days.length, 'day')}`] as [string, string]] : [])]} /></Panel>}
       </section>}
+      <button className="link" onClick={onSummary}><span className="grow"><b>Doctor summary</b><small>Turn this into a PDF for an appointment</small></span><Icon n="right" size={18} /></button>
       {day && <DaySheet d={d} day={day} onClose={() => setDay(null)} />}
     </main>
   );

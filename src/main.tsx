@@ -8,9 +8,9 @@ import { FamilyApp } from './FamilyApp';
 import { loadView, useView } from './family';
 import { startLink } from './link';
 import { start } from './store';
-import { applySavedTheme } from './theme';
+import { applySavedLook } from './look';
 
-applySavedTheme();
+applySavedLook();
 
 // New versions load while the app is in the background, so nothing reloads while she's typing.
 let waiting = false;

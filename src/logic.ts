@@ -15,7 +15,10 @@ export interface Med {
   dose: number; // units per dose
   unit: string;
   stock: number; // same unit as the dose
-  lowAt: number;
+  lowAt: number; // the old warning level, in units. Still read when lowDays isn't set
+  lowDays?: number; // warn when this many days are left
+  lastFill?: number; // how much was added last time, offered again
+  note?: string; // hers only: never shared with family
   schedule: Schedule;
   start: string; // first day, and the anchor for "every X days" and "on and off"
   through: string; // last day whose doses have been created
@@ -70,6 +73,8 @@ export interface Settings {
   theme?: Theme;
   oneOffs?: OneOff[];
   sort?: 'soonest' | 'name'; // how medicines are listed. Soonest when not set
+  look?: 'light' | 'dark'; // follows the phone when not set
+  text?: 'normal' | 'large' | 'larger'; // follows the phone when not set
 }
 
 export interface Data {
@@ -283,7 +288,22 @@ export function refillDays<T extends { name: string; by: string | null }>(items:
   return out.map(({ day, items }) => ({ day, items }));
 }
 
-export const isLow = (m: Med) => m.stock <= m.lowAt;
+/** How many units a normal day uses, averaged over the schedule. */
+const perDay = (m: Med) => {
+  const s = m.schedule, days = s.type === 'daily' ? 1 : s.type === 'weekdays' ? s.days.length / 7 : s.type === 'cycle' ? s.on / (s.on + s.off) : 1 / s.every;
+  return m.dose * s.times.length * days;
+};
+/** Days of warning. A level she once chose in tablets becomes the days it would last, and never less than a week. */
+export const lowDaysOf = (m: Med) => m.lowDays ?? (m.lowAt === 7 ? 7 : Math.max(7, Math.min(60, Math.ceil(m.lowAt / perDay(m)))));
+/** Running low goes by how long it will last, so something taken often warns in time. */
+export function isLow(d: Data, m: Med, today: string): boolean {
+  const by = refillBy(d, m, today);
+  return m.stock < m.dose || (by !== null && daysBetween(today, by) <= lowDaysOf(m));
+}
+/** What 30 days use, from the day after it runs out. Whole units, so nobody buys half a tablet. */
+export function monthOf(m: Med, by: string): number {
+  return Math.ceil(tidy(range(addDays(by, 1), addDays(by, 30)).filter((x) => isDue(m, x)).length * m.dose * m.schedule.times.length));
+}
 
 /* ---------- check-ins ---------- */
 
@@ -324,6 +344,9 @@ export function rate(d: Data, date: string, promptId: string, optionId: string, 
   const { [optionId]: _was, ...rest } = c.levels?.[promptId] ?? {};
   return withLevels({ date, answers: c.answers }, { ...c.levels, [promptId]: level ? { ...rest, [optionId]: level } : rest });
 }
+
+/** A question as a heading over several days: "Energy level today?" becomes "Energy level". */
+export const topic = (text: string) => (/^how did you feel today\?$/i.test(text) ? 'How you felt' : /^any symptoms today\?$/i.test(text) ? 'Symptoms' : text.replace(/\s+today\s*\?$/i, ''));
 
 /* ---------- water ---------- */
 
@@ -366,7 +389,7 @@ const isNum = (n: unknown): n is number => typeof n === 'number' && isFinite(n) 
 const isStr = (s: unknown): s is string => typeof s === 'string';
 type Raw = Record<string, any>;
 const checks: Record<Table, (r: Raw) => boolean> = {
-  meds: (m) => isStr(m.id) && isStr(m.name) && isNum(m.dose) && m.dose > 0 && isStr(m.unit) && isNum(m.stock) && isNum(m.lowAt) && isDate(m.start) && isDate(m.through)
+  meds: (m) => isStr(m.id) && isStr(m.name) && isNum(m.dose) && m.dose > 0 && isStr(m.unit) && isNum(m.stock) && isNum(m.lowAt) && (m.lowDays === undefined || isNum(m.lowDays)) && (m.lastFill === undefined || isNum(m.lastFill)) && (m.note === undefined || isStr(m.note)) && isDate(m.start) && isDate(m.through)
     && Array.isArray(m.schedule?.times) && m.schedule.times.length > 0 && m.schedule.times.every(isTime)
     && (m.schedule.type === 'daily'
       || (m.schedule.type === 'weekdays' && Array.isArray(m.schedule.days) && m.schedule.days.length > 0 && m.schedule.days.every((x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 7))

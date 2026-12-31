@@ -28,7 +28,7 @@ export function AboutApp({ before, toast }: { before?: () => Promise<unknown>; t
       <button className="link" onClick={share}><span className="grow"><b>Share MedLog</b><small>Sends the app's link, never your data</small></span><Icon n="share" size={20} /></button>
       {link && <p className="lead">Share this link: <b className="address">{link}</b></p>}
       {found ? <div className="confirm"><p role="status"><b>Version {found} is available.</b> You have {__VERSION__}. Updating keeps everything you've logged.</p><button className="main" disabled={state === 'updating'} onClick={update}>{state === 'updating' ? 'Updating…' : 'Update now'}</button></div>
-        : <button className="link" disabled={state === 'checking'} onClick={check}><span className="grow"><b>Check for updates</b><small role="status">{state === 'checking' ? 'Checking…' : state === 'latest' ? `You have the latest version, ${__VERSION__}` : `You have version ${__VERSION__}`}</small></span><Icon n={state === 'latest' ? 'tick' : 'refresh'} size={20} /></button>}
+        : <button className="link" disabled={state === 'checking'} onClick={check}><span className="grow"><b>Check for updates</b><small role="status">{state === 'checking' ? 'Checking…' : state === 'latest' ? `You have the latest version, ${__VERSION__}` : 'See if a newer version is ready'}</small></span><Icon n={state === 'latest' ? 'tick' : 'refresh'} size={20} /></button>}
       {error && <p className="error" role="alert">{error}</p>}
     </section>
   );

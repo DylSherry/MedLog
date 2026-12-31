@@ -2,7 +2,7 @@ import { bySoonest, daysBetween, refillDays, weekday } from './logic';
 import { commit, getData, useData } from './store';
 import { DAY, Icon, Seg, count, shortDate } from './ui';
 
-export interface Need { id: string; name: string; unit: string; stock: number; by: string | null }
+export interface Need { id: string; name: string; unit: string; stock: number; by: string | null; need?: number }
 
 export const dateText = (date: string, today: string) => `${shortDate(date)}${date.slice(0, 4) === today.slice(0, 4) ? '' : ` ${date.slice(0, 4)}`}`;
 
@@ -16,7 +16,8 @@ export function RefillDay({ items, today }: { items: Need[]; today: string }) {
       <div className="row"><span className="badge due"><Icon n="bag" /></span>
         <span className="grow"><span className="sub">Next refill day</span><h2>{away === 0 ? 'Today' : `${DAY[weekday(next.day)]} ${dateText(next.day, today)}`}</h2></span>
         {away > 0 && <span className="tag due">{away === 1 ? 'Tomorrow' : `In ${away} days`}</span>}</div>
-      <ul>{next.items.map((m) => <li key={m.id}><b>{m.name}</b><small>{m.by! <= today ? 'Needed now' : `Lasts until ${shortDate(m.by!)}`}</small></li>)}</ul>
+      <ul>{next.items.map((m) => <li key={m.id}><span className="grow"><b>{m.name}</b><small>{m.by! <= today ? 'Needed now' : `Lasts until ${shortDate(m.by!)}`}</small></span>{!!m.need && <span className="need">Buy {count(m.need, m.unit)}</span>}</li>)}</ul>
+      {next.items.some((m) => m.need) && <small>Amounts are for 30 days.</small>}
       {after && <small>After that: {dateText(after.day, today)}, {count(after.items.length, 'medicine')}</small>}
     </section>
   );

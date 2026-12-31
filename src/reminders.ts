@@ -1,5 +1,5 @@
 // Works out when to remind her. The result holds times only: no names, doses or anything else about her.
-import { type Data, addDays, isDue, isLow, tidy } from './logic';
+import { type Data, addDays, isDue, lowDaysOf, refillBy } from './logic';
 
 export type Item = { at: number; kind: 'dose'; label: string } | { at: number; kind: 'stock' };
 const AHEAD = 60; // days; refreshed every time the app opens
@@ -10,15 +10,13 @@ export function reminders(d: Data, today: string, now: number, stockAlerts: bool
   const slots = new Set<string>(), alerts = new Set<string>(), meds = d.meds.filter((m) => !m.removed);
   for (const x of d.doses) if (x.date === today && x.state === 'unmarked' && !x.extra) slots.add(`${today} ${x.time}`);
   for (const m of meds) {
-    let left = m.stock - d.doses.filter((x) => x.medId === m.id && x.date === today && x.state === 'unmarked').reduce((a, x) => a + x.units, 0);
-    let warn = stockAlerts && !isLow(m);
-    if (warn && left <= m.lowAt) { alerts.add(addDays(today, 1)); warn = false; }
+    // One alert, on the day it starts running low. If that has passed, the app already shows it.
+    const by = stockAlerts ? refillBy(d, m, today) : null, day = by && addDays(by, -lowDaysOf(m));
+    if (day && day >= today && day <= addDays(today, AHEAD)) alerts.add(day);
     for (let i = 1; i <= AHEAD; i++) {
       const date = addDays(today, i);
       if (!isDue(m, date)) continue;
       for (const t of m.schedule.times) slots.add(`${date} ${t}`);
-      left = tidy(left - m.dose * m.schedule.times.length);
-      if (warn && left <= m.lowAt) { alerts.add(addDays(date, 1)); warn = false; }
     }
   }
   return [

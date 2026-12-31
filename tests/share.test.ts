@@ -20,6 +20,11 @@ describe('what the family sees', () => {
     expect(JSON.stringify(s)).not.toMatch(/Secretium|Oldium|Painkiller|Diary|nausea|1234/);
     expect(isShare(JSON.parse(JSON.stringify(s)))).toBe(true);
   });
+  it('says how much 30 days need, but never her notes', () => {
+    const s = shareOf(data(med({ dose: 2, note: 'Private words' })), T, now);
+    expect(s.meds[0]!.need).toBe(60);
+    expect(JSON.stringify(s)).not.toMatch(/Private words/);
+  });
   it('a hidden medicine stays hidden after an edit, and causes no alerts', () => {
     const d = data(med({ hidden: true, stock: 2 }));
     expect(saveMed(d, { ...d.meds[0]!, dose: 2 }, T, '12:00').meds[0]!.hidden).toBe(true);

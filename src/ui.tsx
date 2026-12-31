@@ -31,6 +31,7 @@ const P: Record<string, ReactNode> = {
   share: <path strokeWidth="1.900" d="M11 13.500V3M7.500 6 11 2.500 14.500 6M7 9.500H5v9.500h12V9.500h-2" />,
   refresh: <path strokeWidth="1.900" d="M17.500 9A7 7 0 1 0 18 12.500M18 4.500V9h-4.500" />,
   bag: <path d="M5 8h12l1 10.500a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM8 10.500V6.500a3 3 0 0 1 6 0v4" />,
+  search: <><circle cx="9.500" cy="9.500" r="5.500" /><path strokeWidth="2" d="m14 14 4 4" /></>,
   star: <path d="m11 3 2.500 5.100 5.600.8-4 4 .9 5.600-5-2.700-5 2.700.9-5.600-4-4 5.600-.8z" />,
   jar: <path d="M6 3h10v3.300H6zM7 6.500V8c-1.300.7-2 1.700-2 3.200V17a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-5.800c0-1.500-.7-2.500-2-3.200V6.500M5 12h12v4H5" />,
 };
@@ -75,8 +76,10 @@ function slideAway(sheet: HTMLElement) {
   });
 }
 
-export function Sheet({ title, onClose, children, action }: { title: string; onClose: () => void; children: ReactNode; action?: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
+/** Give it `dirty` when something has been typed or changed, and closing it any way but saving asks first. */
+export function Sheet({ title, onClose, children, action, dirty }: { title: string; onClose: () => void; children: ReactNode; action?: ReactNode; dirty?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null), [ask, setAsk] = useState(false);
+  const close = () => { if (dirty) setAsk(true); else onClose(); };
   useLayoutEffect(() => { const s = ref.current!.firstElementChild as HTMLElement; return () => slideAway(s); }, []);
   useEffect(() => {
     const d = ref.current!;
@@ -85,11 +88,12 @@ export function Sheet({ title, onClose, children, action }: { title: string; onC
     return () => { document.documentElement.classList.remove('locked'); settle(); };
   }, []);
   return (
-    <dialog ref={ref} className="sheet" aria-labelledby="sheet-title" onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} className="sheet" data-dirty={dirty || undefined} aria-labelledby="sheet-title" onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === ref.current) close(); }}>
       <div className="sheet-in">
-        <header><h2 id="sheet-title" tabIndex={-1} autoFocus>{title}</h2><button className="round" aria-label="Close" onClick={onClose}><Icon n="cross" size={20} /></button></header>
+        <header><h2 id="sheet-title" tabIndex={-1} autoFocus>{title}</h2><button className="round" aria-label="Close" onClick={close}><Icon n="cross" size={20} /></button></header>
         <div className="sheet-body">{children}</div>
-        {action && <footer>{action}</footer>}
+        {ask && dirty ? <footer role="alertdialog" aria-label="Unsaved changes"><p><b>Discard your changes?</b></p><div className="row"><button className="soft" onClick={() => setAsk(false)}>Keep editing</button><button className="soft warn" onClick={onClose}>Discard</button></div></footer>
+          : action && <footer>{action}</footer>}
       </div>
     </dialog>
   );
@@ -113,7 +117,7 @@ export type Mark = { done: number; of: number };
  * A row of days to swipe through, ending with this week's Saturday. Newest first in a right-to-left row,
  * so it opens on this week and older weeks can be added on the left without anything jumping.
  */
-export function Strip({ title, today, started, sel, onSel, mark }: { title: string; today: string; started: string; sel: string; onSel: (d: string) => void; mark: (d: string) => Mark }) {
+export function Strip({ title, today, started, sel, onSel, mark, gentle }: { gentle?: boolean; title: string; today: string; started: string; sel: string; onSel: (d: string) => void; mark: (d: string) => Mark }) {
   const last = addDays(weekStart(today), 6), row = useRef<HTMLDivElement>(null);
   const [weeks, setWeeks] = useState(8);
   const [mid, setMid] = useState(() => addDays(last, -3));
@@ -145,7 +149,7 @@ export function Strip({ title, today, started, sel, onSel, mark }: { title: stri
       <section className="strip" ref={row} aria-label="Days, newest first" onScroll={onScroll}>
         {days.map((d) => {
           const m = mark(d), future = d > today, done = !future && m.of > 0 && m.done >= m.of;
-          const missed = !future && !m.done && d < today && d >= started;
+          const missed = !gentle && !future && !m.done && d < today && d >= started;
           const say = future ? 'not yet' : done ? 'done' : missed ? 'missed' : m.done ? 'started' : 'empty';
           return (
             <button key={d} disabled={future} aria-pressed={d === sel} aria-label={`${longDate(d)}, ${say}`} onClick={() => onSel(d)}>

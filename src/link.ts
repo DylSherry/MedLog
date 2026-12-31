@@ -47,10 +47,10 @@ export async function call<T>(l: Pick<Link, 'url' | 'token'>, method: string, pa
   const text = body === undefined ? undefined : JSON.stringify(body);
   try {
     r = await fetch(l.url + path, { method, headers: { Authorization: `Bearer ${l.token}`, ...(text ? { 'Content-Type': 'application/json' } : {}) }, body: text, signal: stop.signal, keepalive: !!text && text.length < 60000, credentials: 'omit', referrerPolicy: 'no-referrer' });
-  } catch { throw new Error("Couldn't reach the Pi. Check your internet and try again."); } finally { clearTimeout(t); }
-  if (r.status === 401) throw new Refused("The Pi didn't accept this connection. You may need a new code.");
-  if (r.status === 404) throw new Error('The Pi needs an update before this works.');
-  if (!r.ok) throw new Error('The Pi had a problem. Try again in a minute.');
+  } catch { throw new Error("Couldn't reach your home server. Check your internet and try again."); } finally { clearTimeout(t); }
+  if (r.status === 401) throw new Refused("Your home server didn't accept this connection. You may need a new code.");
+  if (r.status === 404) throw new Error('Your home server needs an update before this works.');
+  if (!r.ok) throw new Error('Your home server had a problem. Try again in a minute.');
   return r.json();
 }
 
@@ -198,7 +198,7 @@ export async function settleBought(b: Bought, n: number | null) {
   setBought(bought.filter((x) => x !== b));
   await patch((l) => (l.family ? { family: { ...l.family, handled: [...l.family.handled, b.id] } } : {}));
   const m = n ? getData().meds.find((x) => x.id === b.medId && !x.removed) : undefined;
-  if (m && n) await commit({ meds: [{ ...m, stock: tidy(m.stock + n) }] });
+  if (m && n) await commit({ meds: [{ ...m, stock: tidy(m.stock + n), lastFill: n }] });
   if (link) await call(link, 'PUT', '/bought/remove', { ids: [b.id] }).catch(() => {}); // tried again on the next sync
 }
 

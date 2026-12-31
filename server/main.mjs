@@ -15,7 +15,7 @@ if (cmd === 'code') {
 
 const send = (sub, body, item, vapid) => webpush.sendNotification(sub, JSON.stringify({
   // Newer iPhones show this by themselves; other browsers use the app's push.js.
-  web_push: 8030, notification: { title: 'MedLog', body, navigate: APP, tag: `${item.kind}-${item.at}`, lang: 'en' },
+  web_push: 8030, notification: { title: 'MedLog', body, navigate: `${APP}#${item.kind}`, tag: `${item.kind}-${item.at}`, lang: 'en' },
 }), { TTL: 4 * 3600, urgency: 'high', timeout: 15_000, vapidDetails: { subject: APP, publicKey: vapid.publicKey, privateKey: vapid.privateKey } });
 
 const app = createApp({ dir, origins: [SITE], send, makeKeys: () => webpush.generateVAPIDKeys() });

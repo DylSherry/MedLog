@@ -43,11 +43,33 @@ export function readTheme(t: unknown): Theme {
 }
 export const sameTheme = (a: Theme, b: Theme) => a.main === b.main && a.accent === b.accent && a.bg === b.bg && !!a.each === !!b.each;
 
-export function themeVars(t: Theme, tab: Tab): Record<string, string> {
+// The same colours for the evening: dusky, never black. Worked out from each colour's hue and checked in the same tests.
+const HUE: Record<Backdrop, number> = { lavender: 255, sky: 211, mint: 171, sage: 94, butter: 42, peach: 22, rose: 338, grey: 240 };
+const hsl = (h: number, s: number, l: number) => {
+  const f = (n: number) => { const k = (n + h / 30) % 12, c = l / 100 - (s / 100) * Math.min(l / 100, 1 - l / 100) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(c * 255).toString(16).padStart(2, '0'); };
+  return `#${f(0)}${f(8)}${f(4)}`;
+};
+const LIGHT = { '--card': '#ffffff', '--ok': '#cdebdc', '--okInk': '#255a41', '--due': '#f7e2a8', '--dueInk': '#6c5414', '--hi1': 'rgb(255 255 255/.62)', '--hi2': 'rgb(255 255 255/.38)', '--hi3': 'rgb(255 255 255/.26)', '--nav': 'rgb(255 255 255/.9)', '--toastInk': '#ffffff' };
+function darkVars(t: Theme, tab: Tab): Record<string, string> {
+  const m = HUE[t.each ? SECTION[tab] : t.main], a = HUE[t.each ? SECTION[tab] : t.accent], b = HUE[t.bg], g = t.bg === 'grey' ? 0.3 : 1, light = themeVars(t, tab);
+  const base: Colour = t.each ? SECTION.home : t.main;
+  return {
+    ...light,
+    '--pri': hsl(m, 30, 33), '--priInk': hsl(m, 75, 90), '--glow': hsl(m, 55, 68), '--acc': hsl(a, 30, 36), '--accInk': hsl(a, 80, 93), '--navOn': hsl(a, 24, 28),
+    '--bg': hsl(b, 24 * g, 12), '--card': hsl(b, 20 * g, 17.5), '--track': hsl(b, 18 * g, 25), '--line': hsl(b, 18 * g, 25), '--rest': hsl(b, 16 * g, 38), '--ink': hsl(b, 40 * g, 94), '--mut': hsl(b, 20 * g, 75), '--shc': '0 0 0',
+    '--low': base === 'peach' ? '#5c2f3a' : '#5a3527', '--lowInk': base === 'peach' ? '#ffc4cf' : '#ffcbb8',
+    '--ok': '#2b4c3d', '--okInk': '#c3efd8', '--due': '#514321', '--dueInk': '#f9e1a0', '--dueHero': '#514321',
+    '--hi1': 'rgb(255 255 255/.13)', '--hi2': 'rgb(255 255 255/.1)', '--hi3': 'rgb(255 255 255/.07)', '--nav': `${hsl(b, 20 * g, 20)}eb`, '--toastInk': hsl(b, 24 * g, 12),
+  };
+}
+
+export function themeVars(t: Theme, tab: Tab, dark = false): Record<string, string> {
+  if (dark) return darkVars(t, tab);
   const m = COLOURS[t.each ? SECTION[tab] : t.main], a = COLOURS[t.each ? SECTION[tab] : t.accent], b = t.bg === 'grey' ? GREY : COLOURS[t.bg];
   // Charts and rings use the same colours in every section, and shift only where the main colour would clash.
   const base: Colour = t.each ? SECTION.home : t.main;
   return {
+    ...LIGHT,
     '--pri': m.pri, '--priInk': m.ink, '--glow': m.med, '--acc': a.pri, '--accInk': a.ink, '--navOn': a.soft,
     '--bg': b.bg, '--track': b.track, '--line': b.line, '--rest': b.rest, '--ink': b.text, '--mut': b.mut, '--shc': b.sh,
     '--med': COLOURS[base].med,
@@ -55,17 +77,20 @@ export function themeVars(t: Theme, tab: Tab): Record<string, string> {
     '--mood': base === 'rose' ? '#b3a2ec' : '#eba6c6',
     '--extra': base === 'sage' || base === 'mint' ? '#ecc45c' : '#a9dcc0',
     '--low': base === 'peach' ? '#f5b5c1' : '#f8cbbb', '--lowInk': base === 'peach' ? '#7d2438' : '#7d3d27',
+    '--missed': base === 'peach' ? '#f5b5c1' : '#f8cbbb',
     '--dueHero': m === COLOURS.butter ? '#fffaea' : '#f7e2a8',
   };
 }
 
 const KEY = 'theme';
-export function applyTheme(t: Theme, tab: Tab = 'home') {
-  const v = themeVars(t, tab);
-  for (const [k, c] of Object.entries(v)) document.documentElement.style.setProperty(k, c);
+export function applyTheme(t: Theme, tab: Tab = 'home', dark = false) {
+  const v = themeVars(t, tab, dark), root = document.documentElement;
+  for (const [k, c] of Object.entries(v)) root.style.setProperty(k, c);
+  root.style.colorScheme = dark ? 'dark' : 'light'; // date and time pickers follow
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', v['--bg']!);
-  try { localStorage.setItem(KEY, JSON.stringify(t)); } catch { /* only used to avoid a flash of lavender on opening */ }
 }
-export function applySavedTheme() {
-  try { applyTheme(readTheme(JSON.parse(localStorage.getItem(KEY) ?? 'null'))); } catch { /* starts in lavender */ }
+/** Kept outside the database only to avoid a flash of the wrong colours on opening. */
+export const rememberLook = (x: { theme: Theme; look?: string; text?: string }) => { try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { /* it's only a head start */ } };
+export function savedLook(): { theme: Theme; look?: string; text?: string } {
+  try { const x = JSON.parse(localStorage.getItem(KEY) ?? 'null'); return x?.theme ? { ...x, theme: readTheme(x.theme) } : { theme: readTheme(x) }; } catch { return { theme: DEFAULT }; }
 }

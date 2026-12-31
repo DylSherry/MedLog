@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { type Data, type Med, type Schedule, isLow, refillBy, removeMed, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
-import { commit, getData } from './store';
+import { useRef, useState } from 'react';
+import { type Data, type Med, type Schedule, isLow, lowDaysOf, monthOf, refillBy, removeMed, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
+import { commit, getData, takeBack } from './store';
 import { RefillDay, dateText, useOrder } from './RefillDay';
 import { useLink } from './link';
 import { useCount } from './motion';
@@ -11,37 +11,37 @@ export const scheduleText = (s: Schedule) => {
   return `${when} at ${s.times.join(', ')}`;
 };
 
-export function Inventory({ d, today, time, adding, setAdding }: { d: Data; today: string; time: string; adding: boolean; setAdding: (b: boolean) => void }) {
+export function Inventory({ d, today, time, adding, setAdding, toast }: { toast: (t: string, undo?: () => void) => void; d: Data; today: string; time: string; adding: boolean; setAdding: (b: boolean) => void }) {
   const [edit, setEdit] = useState<string | null>(null);
   const [fill, setFill] = useState<string | null>(null);
-  const order = useOrder(), meds = order.sort(d.meds.filter((m) => !m.removed).map((m) => ({ ...m, by: refillBy(d, m, today) })));
+  const order = useOrder(), meds = order.sort(d.meds.filter((m) => !m.removed).map((m) => { const by = refillBy(d, m, today); return { ...m, by, need: by ? monthOf(m, by) : 0 }; }));
   const chosen = meds.find((m) => m.id === edit), refill = meds.find((m) => m.id === fill);
   return (
     <main>
-      <header className="head"><div><h1>Inventory</h1><span className="sub">{count(meds.length, 'medication')}</span></div>
+      <header className="head"><div><h1>Inventory</h1><span className="sub">{count(meds.length, 'medicine')}</span></div>
         <button className="pill-btn strong" onClick={() => setAdding(true)}><Icon n="plus" size={18} />Add</button></header>
-      {!meds.length && <section className="card empty"><span className="badge calm"><Icon n="pill" /></span><h2>No medication yet</h2><p>Add each one with its dose, times and how much you have left.</p><button className="main" onClick={() => setAdding(true)}>Add medication</button></section>}
+      {!meds.length && <section className="card empty"><span className="badge calm"><Icon n="pill" /></span><h2>No medicines yet</h2><p>Add each one with its dose, times and how much you have left.</p><button className="main" onClick={() => setAdding(true)}>Add a medicine</button></section>}
       <RefillDay items={meds} today={today} />
       <section className="block">
         {meds.length > 1 && order.control}
         {meds.map((m) => {
-          const by = m.by, low = isLow(m);
+          const by = m.by, low = isLow(d, m, today);
           return (
             <article className="card pad med" key={m.id}>
               <button className="med-top" onClick={() => setEdit(m.id)} aria-label={`Edit ${m.name}`}>
-                <span className="grow"><b>{m.name}</b><small>{count(m.dose, m.unit)}. {scheduleText(m.schedule)}</small></span><Icon n="right" size={18} />
+                <span className="grow"><b>{m.name}</b><small>{count(m.dose, m.unit)}. {scheduleText(m.schedule)}</small>{m.note && <small className="own">{m.note}</small>}</span><Icon n="right" size={18} />
               </button>
               <div className="stock">
                 <span><Stock n={m.stock} /> <small>{count(m.stock, m.unit).replace(/^\S+ /, '')} left</small></span>
                 <button className="chip" onClick={() => setFill(m.id)}>+ Add stock</button>
               </div>
-              <div className="stock foot"><span className="sub">{by === null ? 'Enough for over two years' : by <= today ? 'Refill needed now' : `Refill by ${dateText(by, today)}`}</span>{low && <span className="tag low">Running low</span>}</div>
+              <div className="stock foot"><span className="sub">{by === null ? 'Enough for over two years' : by <= today ? 'Needed now' : `Lasts until ${dateText(by, today)}`}</span>{low && <span className="tag low">Running low</span>}</div>
             </article>
           );
         })}
       </section>
       {(adding || chosen) && <MedForm key={edit ?? 'new'} med={adding ? undefined : chosen} today={today} time={time} onClose={() => { setAdding(false); setEdit(null); }} />}
-      {refill && <Refill m={refill} onClose={() => setFill(null)} />}
+      {refill && <Refill m={refill} onClose={() => setFill(null)} toast={toast} />}
     </main>
   );
 }
@@ -51,16 +51,16 @@ function Stock({ n }: { n: number }) {
   return <span className="big">{now === n ? n : Math.round(now)}</span>;
 }
 
-function Refill({ m, onClose }: { m: Med; onClose: () => void }) {
-  const [v, set] = useState('');
+function Refill({ m, onClose, toast }: { m: Med; onClose: () => void; toast: (t: string, undo?: () => void) => void }) {
+  const start = m.lastFill ? String(m.lastFill) : '', [v, set] = useState(start);
   const n = num(v), ok = n > 0 && n <= 1e5;
   const add = () => {
     const now = getData().meds.find((x) => x.id === m.id)!;
-    if (ok) { commit({ meds: [{ ...now, stock: tidy(now.stock + n) }] }).catch(() => {}); onClose(); }
+    if (ok) { commit({ meds: [{ ...now, stock: tidy(now.stock + n), lastFill: n }] }).catch(() => {}); toast(`${count(n, m.unit)} added to ${m.name}`, () => takeBack(m.id, n)); onClose(); }
   };
   return (
     <Sheet title={`Add ${m.name} stock`} onClose={onClose} action={<button className="main" disabled={!ok} onClick={add}>Add to stock</button>}>
-      <Field label={`How many ${count(2, m.unit).slice(2)} did you get?`} hint={ok ? `You'll have ${count(tidy(m.stock + n), m.unit)}.` : `You have ${count(m.stock, m.unit)} now.`}><input inputMode="decimal" value={v} onChange={(e) => set(e.target.value)} /></Field>
+      <Field label={`How many ${count(2, m.unit).slice(2)} did you get?`} hint={ok ? `${v === start ? 'Same as last time. ' : ''}You'll have ${count(tidy(m.stock + n), m.unit)}.` : `You have ${count(m.stock, m.unit)} now.`}><input inputMode="decimal" value={v} onChange={(e) => set(e.target.value)} /></Field>
     </Sheet>
   );
 }
@@ -71,7 +71,8 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const [unit, setUnit] = useState(med?.unit ?? 'tablet');
   const [dose, setDose] = useState(String(med?.dose ?? 1));
   const [stock, setStock] = useState(med ? String(med.stock) : '');
-  const [low, setLow] = useState(String(med?.lowAt ?? 7));
+  const [low, setLow] = useState(String(med ? lowDaysOf(med) : 7));
+  const [note, setNote] = useState(med?.note ?? '');
   const [type, setType] = useState<Schedule['type']>(s?.type ?? 'daily');
   const [times, setTimes] = useState(s?.times ?? ['08:00']);
   const [days, setDays] = useState(s?.type === 'weekdays' ? s.days : []);
@@ -87,7 +88,7 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const anchored = type === 'interval' || type === 'cycle';
   const n = { dose: num(dose), stock: num(stock), low: num(low), every: num(every), on: num(on), off: num(off) }, clean = times.filter(Boolean);
   const error = !name.trim() ? 'Add a name.' : !unit.trim() ? 'Add a unit, such as tablet.' : !(n.dose > 0 && n.dose <= 1e4) ? 'Check the amount per dose.' : !(n.stock >= 0 && n.stock <= 1e5) ? 'Add how much you have left.'
-    : !(n.low >= 0) ? 'Check the low-stock level.' : !clean.length ? 'Add at least one time.' : new Set(clean).size < clean.length ? 'Two of the times are the same.' : type === 'weekdays' && !days.length ? 'Pick at least one day.'
+    : !(Number.isInteger(n.low) && n.low >= 0 && n.low <= 90) ? 'Check the days of warning.' : !clean.length ? 'Add at least one time.' : new Set(clean).size < clean.length ? 'Two of the times are the same.' : type === 'weekdays' && !days.length ? 'Pick at least one day.'
       : type === 'interval' && !(Number.isInteger(n.every) && n.every >= 1 && n.every <= 365) ? 'Check the number of days.'
         : type === 'cycle' && ![n.on, n.off].every((x) => Number.isInteger(x) && x >= 1 && x <= 180) ? 'Check the days on and off.' : anchored && !start ? 'Pick a starting day.' : '';
   const schedule: Schedule = type === 'daily' ? { type, times: clean } : type === 'weekdays' ? { type, times: clean, days } : type === 'cycle' ? { type, times: clean, on: n.on, off: n.off } : { type, times: clean, every: n.every };
@@ -95,17 +96,18 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const passed = !med && !error && isDue(plan, today) ? clean.filter((t) => t <= time) : [];
   const preview = anchored && start && (type === 'cycle' ? n.on >= 1 && n.off >= 1 : n.every >= 1);
 
+  const state = JSON.stringify([name, unit, dose, stock, low, type, times, days, every, on, off, start, hidden, note]), first = useRef(state);
   const save = () => {
     setTried(true);
     if (error) return;
     const now = med && getData().meds.find((x) => x.id === med.id);
     // If a dose was marked while this form was open, keep that change unless she typed a new stock count.
     const left = now && stock === String(med.stock) ? now.stock : tidy(n.stock);
-    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: tidy(n.low), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today, ...(hidden ? { hidden: true } : {}) }, today, time)).catch(() => {});
+    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: med?.lowAt ?? 7, lowDays: n.low, ...(med?.lastFill ? { lastFill: med.lastFill } : {}), ...(note.trim() ? { note: note.trim() } : {}), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today, ...(hidden ? { hidden: true } : {}) }, today, time)).catch(() => {});
     onClose();
   };
   return (
-    <Sheet title={med ? 'Edit medication' : 'Add medication'} onClose={onClose} action={<>{tried && error && <p className="error" role="alert">{error}</p>}<button className="main" onClick={save}>Save</button></>}>
+    <Sheet title={med ? 'Edit medicine' : 'Add a medicine'} dirty={state !== first.current} onClose={onClose} action={<>{tried && error && <p className="error" role="alert">{error}</p>}<button className="main" onClick={save}>Save</button></>}>
       <Field label="Name"><input value={name} maxLength={60} autoCapitalize="words" autoCorrect="off" onChange={(e) => setName(e.target.value)} /></Field>
       <fieldset className="rows"><legend>What you count</legend>
         <div className="chips">{['tablet', 'capsule', 'ml', 'drop', 'puff'].map((x) => <button key={x} className="chip" aria-pressed={unit === x} onClick={() => setUnit(x)}>{x}</button>)}</div>
@@ -130,11 +132,12 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
         <button className="soft" onClick={() => setTimes([...times, ''])}><Icon n="plus" size={18} />Add a time</button>
         {passed.length > 0 && <small>{passed.join(' and ')} has already passed, so tracking starts with the next dose.</small>}
       </fieldset>
-      <Field label="Warn me when I'm down to" hint={`${count(isNaN(n.low) ? 0 : n.low, unit || 'unit')} left`}><input inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
+      <Field label="Notes (optional)" hint={'Such as the strength, what it\'s for or "take with food". Family can\'t see this.'}><input value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} /></Field>
+      <Field label="Days of warning before it runs out" hint="You'll see Running low when this many days are left."><input inputMode="numeric" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
       {sharing && <button className="switch" role="switch" aria-checked={!hidden} onClick={() => setHidden(!hidden)}><span className="grow"><b>Show in the family view</b><small>{hidden ? 'Only you can see this one' : 'Family can see its name, stock and doses'}</small></span><i /></button>}
       {med && (sure ? (
         <div className="confirm"><p>Remove {med.name}? Doses you've marked stay in your history. Unmarked ones are deleted.</p><div className="row"><button className="soft" onClick={() => setSure(false)}>Keep it</button><button className="soft warn" onClick={() => { commit(removeMed(getData(), med.id)).catch(() => {}); onClose(); }}>Remove</button></div></div>
-      ) : <button className="text wide warn" onClick={() => setSure(true)}>Remove this medication</button>)}
+      ) : <button className="text wide warn" onClick={() => setSure(true)}>Remove this medicine</button>)}
     </Sheet>
   );
 }

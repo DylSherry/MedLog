@@ -1,6 +1,6 @@
 // Everything lives in IndexedDB on this phone. A copy is held in memory for the screens to read.
 import { useSyncExternalStore } from 'react';
-import { type Data, type Table, TABLES, createDueDoses, dateOf, firstData, keyOf } from './logic';
+import { type Data, type Table, TABLES, createDueDoses, dateOf, firstData, keyOf, tidy } from './logic';
 
 const DB = 'medlog', VERSION = 1;
 let db: IDBDatabase, data: Data;
@@ -90,3 +90,9 @@ export const refreshDoses = () => commit(createDueDoses(data, dateOf(new Date())
 export const getData = () => data;
 export const subscribe = (f: () => void) => { listeners.add(f); };
 export const useData = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, getData);
+
+/** Undoes adding stock, from whatever the stock is now, in case doses were marked in between. */
+export function takeBack(medId: string, n: number) {
+  const m = data.meds.find((x) => x.id === medId);
+  if (m) commit({ meds: [{ ...m, stock: Math.max(0, tidy(m.stock - n)) }] }).catch(() => {});
+}

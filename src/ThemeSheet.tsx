@@ -1,7 +1,9 @@
+import type { Settings } from './logic';
 import { commit, getData, useData } from './store';
 import { type Backdrop, type Colour, COLOURS, GREY, MIXES, SECTION, type Theme, readTheme, sameTheme } from './theme';
-import { Icon, Sheet } from './ui';
+import { Icon, Seg, Sheet } from './ui';
 
+const put = (x: Pick<Settings, 'look' | 'text'>) => { commit({ settings: [{ ...getData().settings[0]!, ...x }] }).catch(() => {}); };
 const set = (theme: Theme) => { commit({ settings: [{ ...getData().settings[0]!, theme }] }).catch(() => {}); };
 
 function Preview({ t }: { t: Theme }) {
@@ -28,11 +30,19 @@ function Swatches<T extends Backdrop>({ label, hint, value, options, onChange }:
 }
 
 export function ThemeSheet({ onClose, simple }: { onClose: () => void; simple?: boolean }) {
-  const t = readTheme(useData().settings[0]!.theme), all = Object.keys(COLOURS) as Colour[];
+  const s = useData().settings[0]!, t = readTheme(s.theme), all = Object.keys(COLOURS) as Colour[];
   return (
-    <Sheet title="Colours" onClose={onClose}>
+    <Sheet title="Colours and text" onClose={onClose}>
       <section className="rows">
-        <h3>Mixes</h3>
+        <h3>Light or dark</h3>
+        <Seg label="Light or dark" value={s.look ?? 'phone'} options={[['phone', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']]} onChange={(v) => put({ look: v === 'phone' ? undefined : v })} />
+      </section>
+      <section className="rows">
+        <h3>Text size</h3>
+        <Seg label="Text size" value={s.text ?? 'phone'} options={[['phone', 'Match phone'], ['normal', 'Normal'], ['large', 'Large'], ['larger', 'Larger']]} onChange={(v) => put({ text: v === 'phone' ? undefined : v })} />
+      </section>
+      <section className="rows">
+        <h3>Colour mixes</h3>
         <div className="mixes">{MIXES.filter(([, m]) => !simple || !m.each).map(([name, m]) => <button key={name} aria-pressed={sameTheme(m, t)} onClick={() => set(m)}><Preview t={m} /><b>{name}</b></button>)}</div>
       </section>
       <section className="rows make">
