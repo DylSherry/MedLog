@@ -208,3 +208,5 @@ input,select,textarea{color-scheme:inherit}
 .head.wrap{flex-wrap:wrap}.head.wrap>div:first-child{flex:1 0 calc(158px*var(--ts))}.pick select{field-sizing:content;max-width:100%}
 .refill li{flex-wrap:wrap}.refill li .grow{flex:1 1 calc(150px*var(--ts))}
 @media (max-width:350px){.seg button{font-size:calc(13px*var(--tn));padding:2px}}
+.todo{padding:6px 16px}.todo button{width:100%;min-height:56px;padding:6px 0;display:flex;align-items:center;gap:12px;text-align:left}.todo button+button{border-top:1px solid var(--line)}.todo b{font-size:calc(15px*var(--ts));font-weight:600;overflow-wrap:anywhere}.todo .badge{width:34px;height:34px;border-radius:12px}.todo button>.icon{color:var(--mut)}
+.need{text-align:center}.need small{display:block;color:inherit;font-size:calc(12px*var(--ts));line-height:1.2;font-weight:500}

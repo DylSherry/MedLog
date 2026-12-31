@@ -23,6 +23,8 @@ describe('what the family sees', () => {
   it('says how much 30 days need, but never her notes', () => {
     const s = shareOf(data(med({ dose: 2, note: 'Private words' })), T, now);
     expect(s.meds[0]!.need).toBe(60);
+    expect(s.meds[0]!.days).toBe(30);
+    expect(shareOf(data(med({ supply: 28 })), T, now).meds[0]).toMatchObject({ need: 28, days: 28 });
     expect(JSON.stringify(s)).not.toMatch(/Private words/);
   });
   it('a hidden medicine stays hidden after an edit, and causes no alerts', () => {

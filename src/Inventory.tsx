@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { type Data, type Med, type Schedule, isLow, lowDaysOf, monthOf, refillBy, removeMed, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
+import { type Data, type Med, type Schedule, isLow, lowDaysOf, needFor, refillBy, removeMed, supplyOf, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
 import { commit, getData, takeBack } from './store';
 import { RefillDay, dateText, useOrder } from './RefillDay';
 import { useLink } from './link';
@@ -14,7 +14,7 @@ export const scheduleText = (s: Schedule) => {
 export function Inventory({ d, today, time, adding, setAdding, toast }: { toast: (t: string, undo?: () => void) => void; d: Data; today: string; time: string; adding: boolean; setAdding: (b: boolean) => void }) {
   const [edit, setEdit] = useState<string | null>(null);
   const [fill, setFill] = useState<string | null>(null);
-  const order = useOrder(), meds = order.sort(d.meds.filter((m) => !m.removed).map((m) => { const by = refillBy(d, m, today); return { ...m, by, need: by ? monthOf(m, by) : 0 }; }));
+  const order = useOrder(), meds = order.sort(d.meds.filter((m) => !m.removed).map((m) => { const by = refillBy(d, m, today); return { ...m, by, need: by ? needFor(m, by) : 0, days: supplyOf(m) }; }));
   const chosen = meds.find((m) => m.id === edit), refill = meds.find((m) => m.id === fill);
   return (
     <main>
@@ -72,6 +72,7 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const [dose, setDose] = useState(String(med?.dose ?? 1));
   const [stock, setStock] = useState(med ? String(med.stock) : '');
   const [low, setLow] = useState(String(med ? lowDaysOf(med) : 7));
+  const [supply, setSupply] = useState(String(med ? supplyOf(med) : 30)), [own, setOwn] = useState(!['28', '30'].includes(supply));
   const [note, setNote] = useState(med?.note ?? '');
   const [type, setType] = useState<Schedule['type']>(s?.type ?? 'daily');
   const [times, setTimes] = useState(s?.times ?? ['08:00']);
@@ -86,9 +87,9 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const [tried, setTried] = useState(false);
 
   const anchored = type === 'interval' || type === 'cycle';
-  const n = { dose: num(dose), stock: num(stock), low: num(low), every: num(every), on: num(on), off: num(off) }, clean = times.filter(Boolean);
+  const n = { dose: num(dose), stock: num(stock), low: num(low), supply: num(supply), every: num(every), on: num(on), off: num(off) }, clean = times.filter(Boolean);
   const error = !name.trim() ? 'Add a name.' : !unit.trim() ? 'Add a unit, such as tablet.' : !(n.dose > 0 && n.dose <= 1e4) ? 'Check the amount per dose.' : !(n.stock >= 0 && n.stock <= 1e5) ? 'Add how much you have left.'
-    : !(Number.isInteger(n.low) && n.low >= 0 && n.low <= 90) ? 'Check the days of warning.' : !clean.length ? 'Add at least one time.' : new Set(clean).size < clean.length ? 'Two of the times are the same.' : type === 'weekdays' && !days.length ? 'Pick at least one day.'
+    : !(Number.isInteger(n.low) && n.low >= 0 && n.low <= 90) ? 'Check the days of warning.' : !(Number.isInteger(n.supply) && n.supply >= 1 && n.supply <= 365) ? 'Check how many days a refill lasts.' : !clean.length ? 'Add at least one time.' : new Set(clean).size < clean.length ? 'Two of the times are the same.' : type === 'weekdays' && !days.length ? 'Pick at least one day.'
       : type === 'interval' && !(Number.isInteger(n.every) && n.every >= 1 && n.every <= 365) ? 'Check the number of days.'
         : type === 'cycle' && ![n.on, n.off].every((x) => Number.isInteger(x) && x >= 1 && x <= 180) ? 'Check the days on and off.' : anchored && !start ? 'Pick a starting day.' : '';
   const schedule: Schedule = type === 'daily' ? { type, times: clean } : type === 'weekdays' ? { type, times: clean, days } : type === 'cycle' ? { type, times: clean, on: n.on, off: n.off } : { type, times: clean, every: n.every };
@@ -96,14 +97,14 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
   const passed = !med && !error && isDue(plan, today) ? clean.filter((t) => t <= time) : [];
   const preview = anchored && start && (type === 'cycle' ? n.on >= 1 && n.off >= 1 : n.every >= 1);
 
-  const state = JSON.stringify([name, unit, dose, stock, low, type, times, days, every, on, off, start, hidden, note]), first = useRef(state);
+  const state = JSON.stringify([name, unit, dose, stock, low, type, times, days, every, on, off, start, hidden, note, supply]), first = useRef(state);
   const save = () => {
     setTried(true);
     if (error) return;
     const now = med && getData().meds.find((x) => x.id === med.id);
     // If a dose was marked while this form was open, keep that change unless she typed a new stock count.
     const left = now && stock === String(med.stock) ? now.stock : tidy(n.stock);
-    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: med?.lowAt ?? 7, lowDays: n.low, ...(med?.lastFill ? { lastFill: med.lastFill } : {}), ...(note.trim() ? { note: note.trim() } : {}), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today, ...(hidden ? { hidden: true } : {}) }, today, time)).catch(() => {});
+    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: med?.lowAt ?? 7, lowDays: n.low, supply: n.supply, ...(med?.lastFill ? { lastFill: med.lastFill } : {}), ...(note.trim() ? { note: note.trim() } : {}), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today, ...(hidden ? { hidden: true } : {}) }, today, time)).catch(() => {});
     onClose();
   };
   return (
@@ -133,6 +134,11 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
         {passed.length > 0 && <small>{passed.join(' and ')} has already passed, so tracking starts with the next dose.</small>}
       </fieldset>
       <Field label="Notes (optional)" hint={'Such as the strength, what it\'s for or "take with food". Family can\'t see this.'}><input value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} /></Field>
+      <fieldset className="rows"><legend>One refill lasts</legend>
+        <Seg label="One refill lasts" value={own ? 'own' : supply} options={[['28', '28 days'], ['30', '30 days'], ['own', 'Other']]} onChange={(v) => { setOwn(v === 'own'); if (v !== 'own') setSupply(v); }} />
+        {own && <Field label="Number of days"><input inputMode="numeric" value={supply} onChange={(e) => setSupply(e.target.value)} /></Field>}
+        <small>Used to work out how much to buy.</small>
+      </fieldset>
       <Field label="Days of warning before it runs out" hint="You'll see Running low when this many days are left."><input inputMode="numeric" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
       {sharing && <button className="switch" role="switch" aria-checked={!hidden} onClick={() => setHidden(!hidden)}><span className="grow"><b>Show in the family view</b><small>{hidden ? 'Only you can see this one' : 'Family can see its name, stock and doses'}</small></span><i /></button>}
       {med && (sure ? (

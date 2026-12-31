@@ -18,6 +18,7 @@ export interface Med {
   lowAt: number; // the old warning level, in units. Still read when lowDays isn't set
   lowDays?: number; // warn when this many days are left
   lastFill?: number; // how much was added last time, offered again
+  supply?: number; // days one refill should last. 30 when not set
   note?: string; // hers only: never shared with family
   schedule: Schedule;
   start: string; // first day, and the anchor for "every X days" and "on and off"
@@ -300,9 +301,10 @@ export function isLow(d: Data, m: Med, today: string): boolean {
   const by = refillBy(d, m, today);
   return m.stock < m.dose || (by !== null && daysBetween(today, by) <= lowDaysOf(m));
 }
-/** What 30 days use, from the day after it runs out. Whole units, so nobody buys half a tablet. */
-export function monthOf(m: Med, by: string): number {
-  return Math.ceil(tidy(range(addDays(by, 1), addDays(by, 30)).filter((x) => isDue(m, x)).length * m.dose * m.schedule.times.length));
+export const supplyOf = (m: Med) => m.supply ?? 30;
+/** What one refill period uses, from the day after it runs out. Whole units, so nobody buys half a tablet. */
+export function needFor(m: Med, by: string): number {
+  return Math.ceil(tidy(range(addDays(by, 1), addDays(by, supplyOf(m))).filter((x) => isDue(m, x)).length * m.dose * m.schedule.times.length));
 }
 
 /* ---------- check-ins ---------- */
@@ -389,7 +391,7 @@ const isNum = (n: unknown): n is number => typeof n === 'number' && isFinite(n) 
 const isStr = (s: unknown): s is string => typeof s === 'string';
 type Raw = Record<string, any>;
 const checks: Record<Table, (r: Raw) => boolean> = {
-  meds: (m) => isStr(m.id) && isStr(m.name) && isNum(m.dose) && m.dose > 0 && isStr(m.unit) && isNum(m.stock) && isNum(m.lowAt) && (m.lowDays === undefined || isNum(m.lowDays)) && (m.lastFill === undefined || isNum(m.lastFill)) && (m.note === undefined || isStr(m.note)) && isDate(m.start) && isDate(m.through)
+  meds: (m) => isStr(m.id) && isStr(m.name) && isNum(m.dose) && m.dose > 0 && isStr(m.unit) && isNum(m.stock) && isNum(m.lowAt) && (m.lowDays === undefined || isNum(m.lowDays)) && (m.lastFill === undefined || isNum(m.lastFill)) && (m.supply === undefined || (Number.isInteger(m.supply) && m.supply >= 1 && m.supply <= 365)) && (m.note === undefined || isStr(m.note)) && isDate(m.start) && isDate(m.through)
     && Array.isArray(m.schedule?.times) && m.schedule.times.length > 0 && m.schedule.times.every(isTime)
     && (m.schedule.type === 'daily'
       || (m.schedule.type === 'weekdays' && Array.isArray(m.schedule.days) && m.schedule.days.length > 0 && m.schedule.days.every((x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 7))

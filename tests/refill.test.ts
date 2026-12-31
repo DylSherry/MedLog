@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Data, type Med, addDays, firstData, isLow, lowDaysOf, monthOf, readBackup, makeBackup, refillDays, topic } from '../src/logic';
+import { type Data, type Med, addDays, firstData, isLow, lowDaysOf, needFor, readBackup, makeBackup, refillDays, topic } from '../src/logic';
 
 const T = '2026-12-31', x = (name: string, by: string | null) => ({ name, by });
 const plan = (...l: ReturnType<typeof x>[]) => refillDays(l, T).map((g) => [g.day, g.items.map((i) => i.name).join('')]);
@@ -46,18 +46,21 @@ describe('running low', () => {
   });
 });
 
-it('works out what 30 days use, in whole units', () => {
-  expect(monthOf(med(), T)).toBe(30);
-  expect(monthOf(med({ dose: 2, schedule: { type: 'daily', times: ['08:00', '20:00'] } }), T)).toBe(120);
-  expect(monthOf(med({ dose: 0.5, schedule: { type: 'interval', times: ['08:00'], every: 2 } }), T)).toBe(8);
-  expect(monthOf(med({ schedule: { type: 'cycle', times: ['08:00'], on: 2, off: 1 } }), T)).toBe(20);
+it('works out what one refill period uses, in whole units', () => {
+  expect(needFor(med(), T)).toBe(30);
+  expect(needFor(med({ dose: 2, schedule: { type: 'daily', times: ['08:00', '20:00'] } }), T)).toBe(120);
+  expect(needFor(med({ supply: 28 }), T)).toBe(28);
+  expect(needFor(med({ supply: 28, schedule: { type: 'weekdays', times: ['08:00'], days: [1, 4] } }), T)).toBe(8);
+  expect(needFor(med({ dose: 0.5, schedule: { type: 'interval', times: ['08:00'], every: 2 } }), T)).toBe(8);
+  expect(needFor(med({ schedule: { type: 'cycle', times: ['08:00'], on: 2, off: 1 } }), T)).toBe(20);
 });
 
 it('backups keep notes, warnings and the usual refill, and old ones still open', () => {
-  const m = med({ note: 'With food', lowDays: 10, lastFill: 30 });
+  const m = med({ note: 'With food', lowDays: 10, lastFill: 30, supply: 28 });
   expect(readBackup(JSON.stringify(makeBackup(data(m), T))).data.meds).toEqual([m]);
   expect(readBackup(JSON.stringify(makeBackup(data(med()), T))).data.meds).toEqual([med()]);
   expect(() => readBackup(JSON.stringify(makeBackup(data({ ...med(), note: 5 as never }), T)))).toThrow('damaged');
+  expect(() => readBackup(JSON.stringify(makeBackup(data(med({ supply: 0 })), T)))).toThrow('damaged');
 });
 
 it('turns questions into headings', () => {

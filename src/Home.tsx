@@ -1,5 +1,5 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
-import { type Data, type Dose, addDays, addExtra, addOneOff, byTime, checkInCount, dosesOn, forgetOneOff, fromMl, isLow, lastTaken, markDose, markDoses, refillBy, removeExtra, waterOn } from './logic';
+import { type Data, type Dose, addDays, addExtra, addOneOff, byTime, checkInCount, dosesOn, forgetOneOff, fromMl, isLow, lastTaken, markDose, markDoses, removeExtra, waterOn } from './logic';
 import { backupLate, settleBought, useBought, useLink } from './link';
 import { calm, useCount, useJust } from './motion';
 import { commit, getData, takeBack } from './store';
@@ -146,6 +146,13 @@ export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onA
         )}
       </section>
 
+      {(earlier.length > 0 || low.length > 0) && (
+        <section className="card todo" aria-label="Needs attention">
+          {earlier.length > 0 && <button onClick={() => setLate(true)}><span className="badge due"><Icon n="pill" size={18} /></span><b className="grow">{count(earlier.length, 'earlier dose')} not marked</b><Icon n="right" size={18} /></button>}
+          {low.length > 0 && <button onClick={() => go('pill')}><span className="badge"><Icon n="jar" size={18} /></span><b className="grow">{low.length === 1 ? `${low[0]!.name} is running low` : `${low.length} medicines running low`}</b><Icon n="right" size={18} /></button>}
+        </section>
+      )}
+
       {bought.length > 0 && (
         <button className="card notice" onClick={() => setShop(true)}>
           <span className="badge good"><Icon n="bag" /></span>
@@ -177,23 +184,6 @@ export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onA
           <span className="grow"><b>{link.problem === 'push' ? 'Reminders have stopped' : link.problem ? "Your home server isn't connected" : 'No backup for two weeks'}</b><small>Tap to fix it</small></span><Icon n="right" size={18} />
         </button>
       )}
-
-      {earlier.length > 0 && (
-        <button className="card notice" onClick={() => setLate(true)}>
-          <span className="badge due"><Icon n="pill" /></span>
-          <span className="grow"><b>{count(earlier.length, 'earlier dose')} not marked</b><small>Mark them taken or missed</small></span><Icon n="right" size={18} />
-        </button>
-      )}
-
-      {low.map((m) => {
-        const by = refillBy(d, m, today);
-        return (
-          <button key={m.id} className="card notice" onClick={() => go('pill')}>
-            <span className="badge"><Icon n="jar" /></span>
-            <span className="grow"><b>{m.name} is running low</b><small>{count(m.stock, m.unit)} left.{by && (by <= today ? ' Needed now' : ` Lasts until ${shortDate(by)}`)}</small></span><Icon n="right" size={18} />
-          </button>
-        );
-      })}
 
       {chosen && (
         <Sheet title={chosen.name} onClose={() => setPick(null)}>

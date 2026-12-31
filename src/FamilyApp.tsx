@@ -92,7 +92,7 @@ function BuySheet({ m, onClose, toast }: { m: Share['meds'][number]; onClose: ()
   };
   return (
     <Sheet title={`Bought ${m.name}`} onClose={onClose} dirty={!!v.trim() && !busy} action={<>{error && <p className="error" role="alert">{error}</p>}<button className="main" disabled={!ok || busy} onClick={go}>{busy ? 'Saving…' : 'Mark as bought'}</button></>}>
-      <Field label={`How many ${count(2, m.unit).slice(2)}?`} hint={`The total, not the number of boxes.${m.need ? ` 30 days is ${count(m.need, m.unit)}.` : ''}`}><input inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} /></Field>
+      <Field label={`How many ${count(2, m.unit).slice(2)}?`} hint={`The total, not the number of boxes.${m.need ? ` ${m.days ?? 30} days is ${count(m.need, m.unit)}.` : ''}`}><input inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} /></Field>
       <p className="lead">It joins the stock once it's been checked and added on the other phone.</p>
     </Sheet>
   );
