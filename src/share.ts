@@ -41,9 +41,6 @@ export function buyAlerts(d: Data, today: string, now: number, planned: Record<s
   return { at: [...new Set(Object.values(next).filter((t) => t > now))].sort((a, b) => a - b), planned: next };
 }
 
-export type Group = 'now' | 'soon' | 'fine';
-export const groupOf = (buyBy: string | null, today: string): Group => (buyBy === null ? 'fine' : buyBy <= addDays(today, 7) ? 'now' : buyBy <= addDays(today, 30) ? 'soon' : 'fine');
-
 export function isShare(x: any): x is Share {
   return x?.v === 1 && typeof x.name === 'string' && typeof x.date === 'string' && typeof x.at === 'number'
     && Array.isArray(x.meds) && x.meds.every((m: any) => typeof m?.id === 'string' && typeof m.name === 'string' && typeof m.unit === 'string' && Number.isFinite(m.stock))

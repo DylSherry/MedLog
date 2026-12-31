@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { type Data, type Med, type Schedule, isLow, refillBy, removeMed, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
 import { commit, getData } from './store';
+import { RefillDay, dateText, useOrder } from './RefillDay';
 import { useLink } from './link';
 import { useCount } from './motion';
-import { DAY, DAYS, Field, Icon, Seg, Sheet, count, newId, num, shortDate } from './ui';
+import { DAY, DAYS, Field, Icon, Seg, Sheet, count, newId, num } from './ui';
 
 export const scheduleText = (s: Schedule) => {
   const when = s.type === 'daily' ? 'Every day' : s.type === 'cycle' ? `${count(s.on, 'day')} on, ${count(s.off, 'day')} off,` : s.type === 'interval' ? (s.every === 1 ? 'Every day' : `Every ${s.every} days`) : [...s.days].sort().map((x) => DAY[x]).join(', ');
@@ -13,16 +14,18 @@ export const scheduleText = (s: Schedule) => {
 export function Inventory({ d, today, time, adding, setAdding }: { d: Data; today: string; time: string; adding: boolean; setAdding: (b: boolean) => void }) {
   const [edit, setEdit] = useState<string | null>(null);
   const [fill, setFill] = useState<string | null>(null);
-  const meds = d.meds.filter((m) => !m.removed).sort((a, b) => a.name.localeCompare(b.name));
+  const order = useOrder(), meds = order.sort(d.meds.filter((m) => !m.removed).map((m) => ({ ...m, by: refillBy(d, m, today) })));
   const chosen = meds.find((m) => m.id === edit), refill = meds.find((m) => m.id === fill);
   return (
     <main>
       <header className="head"><div><h1>Inventory</h1><span className="sub">{count(meds.length, 'medication')}</span></div>
         <button className="pill-btn strong" onClick={() => setAdding(true)}><Icon n="plus" size={18} />Add</button></header>
       {!meds.length && <section className="card empty"><span className="badge calm"><Icon n="pill" /></span><h2>No medication yet</h2><p>Add each one with its dose, times and how much you have left.</p><button className="main" onClick={() => setAdding(true)}>Add medication</button></section>}
+      <RefillDay items={meds} today={today} />
       <section className="block">
+        {meds.length > 1 && order.control}
         {meds.map((m) => {
-          const by = refillBy(d, m, today), low = isLow(m);
+          const by = m.by, low = isLow(m);
           return (
             <article className="card pad med" key={m.id}>
               <button className="med-top" onClick={() => setEdit(m.id)} aria-label={`Edit ${m.name}`}>
@@ -32,7 +35,7 @@ export function Inventory({ d, today, time, adding, setAdding }: { d: Data; toda
                 <span><Stock n={m.stock} /> <small>{count(m.stock, m.unit).replace(/^\S+ /, '')} left</small></span>
                 <button className="chip" onClick={() => setFill(m.id)}>+ Add stock</button>
               </div>
-              <div className="stock foot"><span className="sub">{by === null ? 'Enough for over two years' : by <= today ? 'Refill needed now' : `Refill by ${shortDate(by)}${by.slice(0, 4) !== today.slice(0, 4) ? ` ${by.slice(0, 4)}` : ''}`}</span>{low && <span className="tag low">Running low</span>}</div>
+              <div className="stock foot"><span className="sub">{by === null ? 'Enough for over two years' : by <= today ? 'Refill needed now' : `Refill by ${dateText(by, today)}`}</span>{low && <span className="tag low">Running low</span>}</div>
             </article>
           );
         })}

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { AboutApp } from './AboutApp';
 import { type View, alertsOff, alertsOn, cancelBought, join, leave, markBought, refresh, testAlert } from './family';
 import { canRemind } from './link';
-import { dateOf, timeOf } from './logic';
-import { type Group, type Share, groupOf } from './share';
+import { dateOf, refillDays, timeOf } from './logic';
+import { RefillDay, dateText, useOrder } from './RefillDay';
+import type { Share } from './share';
 import { useData } from './store';
 import { ThemeSheet } from './ThemeSheet';
 import { applyTheme, readTheme } from './theme';
@@ -20,12 +21,10 @@ export function JoinSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-const TITLES: Record<Group, string> = { now: 'Buy this week', soon: 'Coming up', fine: 'Enough for now' };
-
 export function FamilyApp({ view }: { view: View }) {
   const now = useNow(), today = dateOf(now), time = timeOf(now), s = view.share;
   const [sheet, setSheet] = useState<'' | 'settings' | 'colours'>(''), [buy, setBuy] = useState<Share['meds'][number] | null>(null);
-  const [error, setError] = useState(''), [note, setNote] = useState(''), [all, setAll] = useState(false), timer = useRef(0);
+  const [error, setError] = useState(''), [note, setNote] = useState(''), timer = useRef(0);
   const theme = useData().settings[0]!.theme;
   useLayoutEffect(() => applyTheme(readTheme(theme)), [theme]);
   const toast = useCallback((t: string) => { clearTimeout(timer.current); setNote(t); timer.current = window.setTimeout(() => setNote(''), 5000); }, []);
@@ -38,15 +37,17 @@ export function FamilyApp({ view }: { view: View }) {
   }, [load]);
 
   const at = s && new Date(s.at), when = at && (dateOf(at) === today ? `today at ${timeOf(at)}` : `${shortDate(dateOf(at))} at ${timeOf(at)}`);
-  const meds = [...(s?.meds ?? [])].sort((a, b) => (a.buyBy ?? '9999').localeCompare(b.buyBy ?? '9999') || a.name.localeCompare(b.name));
+  const order = useOrder(), meds = order.sort((s?.meds ?? []).map((m) => ({ ...m, by: m.buyBy })));
+  // What she has already bought is off the shopping list, even before it's added to the stock.
+  const toBuy = meds.filter((m) => !view.bought.some((b) => b.medId === m.id)), next = refillDays(toBuy, today)[0];
   const taken = s?.doses.filter((x) => x.state === 'taken').length ?? 0;
   const row = (m: (typeof meds)[number]) => {
     const waiting = view.bought.filter((b) => b.medId === m.id), out = !!m.buyBy && m.buyBy <= today;
     return (
       <li key={m.id}>
-        <span className="grow"><b>{m.name}</b><small>{count(m.stock, m.unit)} left. {m.buyBy === null ? 'Enough for over two years' : out ? 'Needed now' : `Buy by ${shortDate(m.buyBy)}${m.buyBy.slice(0, 4) === today.slice(0, 4) ? '' : ` ${m.buyBy.slice(0, 4)}`}`}</small>
+        <span className="grow"><b>{m.name}</b><small>{count(m.stock, m.unit)} left. {m.buyBy === null ? 'Enough for over two years' : out ? 'Needed now' : `Buy by ${dateText(m.buyBy, today)}`}</small>
           {waiting.map((b) => <small key={b.id} className="wait">{count(b.n, b.unit)} bought, waiting to be added <button className="text" onClick={() => cancelBought(b.id).catch((e) => toast((e as Error).message))}>Undo</button></small>)}</span>
-        {!waiting.length && <button className={`chip ${groupOf(m.buyBy, today) === 'now' ? 'on' : ''}`} aria-label={`Bought ${m.name}`} onClick={() => setBuy(m)}>Bought</button>}
+        {!waiting.length && <button className={`chip ${next?.items.includes(m) ? 'on' : ''}`} aria-label={`Bought ${m.name}`} onClick={() => setBuy(m)}>Bought</button>}
       </li>
     );
   };
@@ -59,17 +60,13 @@ export function FamilyApp({ view }: { view: View }) {
         {view.off ? <section className="card empty"><span className="badge calm"><Icon n="bag" /></span><h2>Sharing has stopped</h2><p>The list is no longer shared with this phone. To see it again, ask for a new code.</p><button className="main" onClick={() => leave()}>Enter a new code</button></section>
           : !s ? <section className="card empty"><span className="badge calm"><Icon n="bag" /></span><h2>Nothing shared yet</h2><p>The list will show up here soon.</p></section> : <>
             <p className="sub">{error ? `${error} Showing the list from ${when}.` : `Last updated ${when}`}</p>
-            {(['now', 'soon', 'fine'] as Group[]).map((g) => {
-              const list = meds.filter((m) => groupOf(m.buyBy, today) === g), folded = g === 'fine';
-              if (g === 'now' && !list.length) return meds.length ? <section key={g} className="card notice"><span className="badge good"><Icon n="tick" /></span><span className="grow"><b>Nothing to buy this week</b><small>{meds[0]?.buyBy ? `Next is ${meds[0].name}, by ${shortDate(meds[0].buyBy)}` : 'Everything is well stocked'}</small></span></section> : <p key={g} className="lead">No medicines are being shared.</p>;
-              if (!list.length) return null;
-              return (
-                <section key={g} className="block">
-                  {folded ? <button className="fold-row" aria-expanded={all} onClick={() => setAll(!all)}><h2>{TITLES[g]} ({list.length})</h2><Icon n="right" size={20} /></button> : <div className="title"><h2>{TITLES[g]}</h2>{g === 'now' && <span className="tag due">{count(list.length, 'item')}</span>}</div>}
-                  {(!folded || all) && <ul className="card buy">{list.map(row)}</ul>}
-                </section>
-              );
-            })}
+            {!meds.length ? <p className="lead">No medicines are being shared.</p> : <>
+              {next ? <RefillDay items={toBuy} today={today} /> : <section className="card notice"><span className="badge good"><Icon n="tick" /></span><span className="grow"><b>Nothing to buy</b><small>{view.bought.length ? 'What you bought is waiting to be added' : 'Everything is well stocked'}</small></span></section>}
+              <section className="block">
+                <div className="title"><h2>All medicines</h2></div>
+                {meds.length > 1 && order.control}
+                <ul className="card buy">{meds.map(row)}</ul>
+              </section></>}
             <section className="block">
               <div className="title"><h2>Today's doses</h2>{s.date === today && s.doses.length > 0 && <span className="sub">{taken} of {s.doses.length} taken</span>}</div>
               {s.date !== today ? <p className="lead">No update yet today. This fills in when {s.name || 'they'} next open{s.name ? 's' : ''} MedLog.</p> : !s.doses.length ? <p className="lead">No doses today.</p> : (

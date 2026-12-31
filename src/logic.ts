@@ -69,6 +69,7 @@ export interface Settings {
   lastExport?: string;
   theme?: Theme;
   oneOffs?: OneOff[];
+  sort?: 'soonest' | 'name'; // how medicines are listed. Soonest when not set
 }
 
 export interface Data {
@@ -262,6 +263,26 @@ export function refillBy(d: Data, m: Med, today: string): string | null {
   }
   return null;
 }
+
+/** Needed soonest first. Things with plenty left (null) go last. */
+export const bySoonest = (a: { name: string; by: string | null }, b: { name: string; by: string | null }) => (a.by ?? '9999').localeCompare(b.by ?? '9999') || a.name.localeCompare(b.name);
+
+const TOGETHER = 5, EARLY = 3;
+/**
+ * Groups medicines into shopping days. Each group is the first one to run out plus everything that runs out
+ * within 5 days of it. The day is 3 days before that first one, or today if that has passed.
+ */
+export function refillDays<T extends { name: string; by: string | null }>(items: T[], today: string): { day: string; items: T[] }[] {
+  const out: { day: string; end: string; items: T[] }[] = [];
+  for (const x of items.filter((x) => x.by !== null).sort(bySoonest)) {
+    const by = x.by! < today ? today : x.by!, last = out.at(-1);
+    if (last && by <= last.end) { last.items.push(x); continue; }
+    const day = addDays(by, -EARLY);
+    out.push({ day: day < today ? today : day, end: addDays(by, TOGETHER), items: [x] });
+  }
+  return out.map(({ day, items }) => ({ day, items }));
+}
+
 export const isLow = (m: Med) => m.stock <= m.lowAt;
 
 /* ---------- check-ins ---------- */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type Data, type Med, addDays, addExtra, addOneOff, createDueDoses, firstData, markDose, saveMed } from '../src/logic';
 import { newShareKey, seal, unseal } from '../src/locked';
 import { readCode } from '../src/link';
-import { buyAlerts, groupOf, isBought, isShare, shareOf } from '../src/share';
+import { buyAlerts, isBought, isShare, shareOf } from '../src/share';
 
 const T = '2026-12-25', at = (d: string, h = 9) => new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8), h).getTime(), now = at(T, 12);
 const med = (o: Partial<Med> = {}): Med => ({ id: 'm', name: 'Iron', dose: 1, unit: 'tablet', stock: 30, lowAt: 7, start: T, through: addDays(T, -1), schedule: { type: 'daily', times: ['08:00'] }, ...o });
@@ -30,9 +30,6 @@ describe('what the family sees', () => {
     expect(JSON.stringify(x)).not.toMatch(/Iron/);
     expect(isShare(await unseal(x, k))).toBe(true);
     await expect(unseal(x, newShareKey())).rejects.toThrow();
-  });
-  it('groups by when to buy', () => {
-    expect([addDays(T, -1), T, addDays(T, 7), addDays(T, 8), addDays(T, 30), addDays(T, 31), null].map((d) => groupOf(d, T))).toEqual(['now', 'now', 'now', 'soon', 'soon', 'fine', 'fine']);
   });
   it('checks what was bought before trusting it', () => {
     const b = { medId: 'm', name: 'Iron', unit: 'tablet', n: 30, at: now };
