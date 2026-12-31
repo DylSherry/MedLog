@@ -1,7 +1,7 @@
 // Turns a stretch of her records into a PDF for a doctor. Only counts and averages what she logged: no advice, no conclusions.
 import { type Data, type Med, checkInCount, daysBetween, fromMl, oneOffTotals, range, tidy, topic } from './logic';
 import { PAGE, Pdf, wrap } from './pdf';
-import { count, longDate, shortDate } from './ui';
+import { count, longDate, shortDate } from './words';
 
 export interface Parts { meds: boolean; doses: boolean; mood: boolean; water: boolean; notes: boolean }
 const L = 48, W = PAGE.w - 2 * L, INK = [0.24, 0.2, 0.44] as [number, number, number], GREY = [0.42, 0.4, 0.5] as [number, number, number], PALE = [0.93, 0.91, 0.97] as [number, number, number];
