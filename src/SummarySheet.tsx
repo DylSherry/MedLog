@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { scheduleText } from './Inventory';
-import { type Data, addDays } from './logic';
+import { pausedText } from './RefillDay';
+import { type Data, addDays, isPaused } from './logic';
 import { type Parts, longest, summaryPdf } from './summary';
 import { Field, Seg, Sheet } from './ui';
 
@@ -20,7 +21,7 @@ export function SummarySheet({ d, today, onClose }: { d: Data; today: string; on
   const make = async () => {
     setBusy(true); setError('');
     try {
-      const { bytes } = summaryPdf(d, a, b, today, parts, (m) => scheduleText(m.schedule)), file = new File([bytes], `health-summary-${b}.pdf`, { type: 'application/pdf' });
+      const { bytes } = summaryPdf(d, a, b, today, parts, (m) => scheduleText(m.schedule) + (isPaused(m, today) ? `. ${pausedText(m.pause, today)}` : '')), file = new File([bytes], `health-summary-${b}.pdf`, { type: 'application/pdf' });
       if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
       else {
         const url = URL.createObjectURL(file), l = document.createElement('a');

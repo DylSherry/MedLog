@@ -3,7 +3,7 @@ import { AboutApp } from './AboutApp';
 import { type View, alertsOff, alertsOn, cancelBought, join, leave, markBought, refresh, testAlert } from './family';
 import { canRemind } from './link';
 import { dateOf, refillDays, timeOf } from './logic';
-import { RefillDay, dateText, useOrder } from './RefillDay';
+import { RefillDay, dateText, pausedText, useOrder } from './RefillDay';
 import type { Share } from './share';
 import { useData } from './store';
 import { ThemeSheet } from './ThemeSheet';
@@ -44,7 +44,7 @@ export function FamilyApp({ view }: { view: View }) {
     const waiting = view.bought.filter((b) => b.medId === m.id), out = !!m.buyBy && m.buyBy <= today;
     return (
       <li key={m.id}>
-        <span className="grow"><b>{m.name}</b><small>{count(m.stock, m.unit)} left. {m.buyBy === null ? 'Enough for over two years' : out ? 'Needed now' : `Lasts until ${dateText(m.buyBy, today)}`}</small>
+        <span className="grow"><b>{m.name}</b><small>{count(m.stock, m.unit)} left. {pausedText(m.paused, today) && !out ? pausedText(m.paused, today) : m.buyBy === null ? 'Enough for over two years' : out ? 'Needed now' : `Lasts until ${dateText(m.buyBy, today)}`}</small>
           {waiting.map((b) => <small key={b.id} className="wait">{count(b.n, b.unit)} bought, waiting to be added <button className="text" onClick={() => cancelBought(b.id).catch((e) => toast((e as Error).message))}>Undo</button></small>)}</span>
         {!waiting.length && <button className={`chip ${next?.items.includes(m) ? 'on' : ''}`} aria-label={`Bought ${m.name}`} onClick={() => setBuy(m)}>Bought</button>}
       </li>

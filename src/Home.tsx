@@ -1,9 +1,9 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
-import { type Data, type Dose, addDays, addExtra, addOneOff, byTime, checkInCount, dosesOn, forgetOneOff, fromMl, isLow, lastTaken, markDose, markDoses, removeExtra, waterOn } from './logic';
+import { type Data, type Dose, addDays, addExtra, addOneOff, byTime, checkInCount, dosesOn, forgetOneOff, fromMl, isLow, lastTaken, lowAtRestart, markDose, markDoses, removeExtra, restartingSoon, waterOn, weekday } from './logic';
 import { backupLate, settleBought, useBought, useLink } from './link';
 import { calm, useCount, useJust } from './motion';
 import { commit, getData, takeBack } from './store';
-import { Field, Icon, Sheet, count, doseText, longDate, newId, num, settle, shortDate } from './ui';
+import { DAY, Field, Icon, Sheet, count, doseText, longDate, newId, num, settle, shortDate } from './ui';
 
 type Go = (tab: 'track' | 'pill') => void;
 const mark = (id: string, s: Dose['state']) => commit(markDose(getData(), id, s)).catch(() => {});
@@ -53,7 +53,7 @@ export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onA
   const group = next ? doses.filter((x) => x.time === next.time) : [], left = group.filter((x) => x.state === 'unmarked');
   const taken = doses.filter((x) => x.state === 'taken').length, missed = doses.filter((x) => x.state === 'missed').length;
   const earlier = d.doses.filter((x) => x.state === 'unmarked' && x.date < today).sort(byTime).reverse();
-  const c = checkInCount(d, today), ml = waterOn(d, today), low = meds.filter((m) => isLow(d, m, today));
+  const c = checkInCount(d, today), ml = waterOn(d, today), back = restartingSoon(d, today), low = meds.filter((m) => isLow(d, m, today) && !back.includes(m));
   const hour = +time.slice(0, 2), chosen = list.find((x) => x.id === pick);
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const unit = s.waterUnit === 'fl oz' ? 'oz' : s.waterUnit;
@@ -146,10 +146,11 @@ export function Home({ d, opens, today, time, go, toast, onSettings, onLink, onA
         )}
       </section>
 
-      {(earlier.length > 0 || low.length > 0) && (
+      {(earlier.length > 0 || low.length > 0 || back.length > 0) && (
         <section className="card todo" aria-label="Needs attention">
           {earlier.length > 0 && <button onClick={() => setLate(true)}><span className="badge due"><Icon n="pill" size={18} /></span><b className="grow">{count(earlier.length, 'earlier dose')} not marked</b><Icon n="right" size={18} /></button>}
           {low.length > 0 && <button onClick={() => go('pill')}><span className="badge"><Icon n="jar" size={18} /></span><b className="grow">{low.length === 1 ? `${low[0]!.name} is running low` : `${low.length} medicines running low`}</b><Icon n="right" size={18} /></button>}
+          {back.map((m) => <button key={m.id} onClick={() => go('pill')}><span className="badge calm"><Icon n="pause" size={18} /></span><span className="grow"><b>{m.name} restarts {m.pause!.until === addDays(today, 1) ? 'tomorrow' : `on ${DAY[weekday(m.pause!.until!)]} ${shortDate(m.pause!.until!)}`}</b>{lowAtRestart(d, m, today) && <small>{m.stock < m.dose ? `Not enough left for a dose` : `Only ${count(m.stock, m.unit)} left`}</small>}</span><Icon n="right" size={18} /></button>)}
         </section>
       )}
 

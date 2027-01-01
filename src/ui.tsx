@@ -20,6 +20,7 @@ const P: Record<string, ReactNode> = {
   tick: <path strokeWidth="2.800" d="m5 11.500 4 4 8-9" />,
   dash: <path strokeWidth="2.800" d="M6 11h10" />,
   cross: <path strokeWidth="2.300" d="m6 6 10 10M16 6 6 16" />,
+  pause: <path strokeWidth="2.600" d="M8 6v10M14 6v10" />,
   plus: <path strokeWidth="2.200" d="M11 5v12M5 11h12" />,
   share: <path strokeWidth="1.900" d="M11 13.500V3M7.500 6 11 2.500 14.500 6M7 9.500H5v9.500h12V9.500h-2" />,
   refresh: <path strokeWidth="1.900" d="M17.500 9A7 7 0 1 0 18 12.500M18 4.500V9h-4.500" />,

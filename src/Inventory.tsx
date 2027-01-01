@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
-import { type Data, type Med, type Schedule, isLow, lowDaysOf, needFor, refillBy, removeMed, supplyOf, isDue, addDays, range, saveMed, tidy, weekday } from './logic';
+import { type Data, type Med, type Schedule, isLow, isPaused, lowDaysOf, needFor, refillBy, removeMed, supplyOf, isDue, addDays, range, saveMed, setPause, tidy, weekday } from './logic';
 import { commit, getData, takeBack } from './store';
-import { RefillDay, dateText, useOrder } from './RefillDay';
+import { RefillDay, dateText, pausedText, useOrder } from './RefillDay';
 import { useLink } from './link';
 import { useCount } from './motion';
 import { DAY, DAYS, Field, Icon, Seg, Sheet, count, newId, num } from './ui';
@@ -14,8 +14,9 @@ export const scheduleText = (s: Schedule) => {
 export function Inventory({ d, today, time, adding, setAdding, toast }: { toast: (t: string, undo?: () => void) => void; d: Data; today: string; time: string; adding: boolean; setAdding: (b: boolean) => void }) {
   const [edit, setEdit] = useState<string | null>(null);
   const [fill, setFill] = useState<string | null>(null);
-  const order = useOrder(), meds = order.sort(d.meds.filter((m) => !m.removed).map((m) => { const by = refillBy(d, m, today); return { ...m, by, need: by ? needFor(m, by) : 0, days: supplyOf(m) }; }));
-  const chosen = meds.find((m) => m.id === edit), refill = meds.find((m) => m.id === fill);
+  const [rest, setRest] = useState<string | null>(null);
+  const order = useOrder(), meds = order.sort(d.meds.filter((m) => !m.removed).map((m) => { const by = refillBy(d, m, today); return { ...m, by, need: by ? needFor(m, by) : 0, days: supplyOf(m), paused: isPaused(m, today) ? m.pause : undefined }; }));
+  const chosen = meds.find((m) => m.id === edit), refill = meds.find((m) => m.id === fill), resting = meds.find((m) => m.id === rest);
   return (
     <main>
       <header className="head"><div><h1>Inventory</h1><span className="sub">{count(meds.length, 'medicine')}</span></div>
@@ -27,20 +28,21 @@ export function Inventory({ d, today, time, adding, setAdding, toast }: { toast:
         {meds.map((m) => {
           const by = m.by, low = isLow(d, m, today);
           return (
-            <article className="card pad med" key={m.id}>
+            <article className={`card pad med ${m.paused ? 'paused' : ''}`} key={m.id}>
               <button className="med-top" onClick={() => setEdit(m.id)} aria-label={`Edit ${m.name}`}>
-                <span className="grow"><b>{m.name}</b><small>{count(m.dose, m.unit)}. {scheduleText(m.schedule)}</small>{m.note && <small className="own">{m.note}</small>}</span><Icon n="right" size={18} />
+                <span className="grow"><b>{m.name}</b><small>{count(m.dose, m.unit)}. {scheduleText(m.schedule)}</small>{m.note && <small className="own">{m.note}</small>}</span>{low && <span className="tag low">Running low</span>}<Icon n="right" size={18} />
               </button>
               <div className="stock">
                 <span><Stock n={m.stock} /> <small>{count(m.stock, m.unit).replace(/^\S+ /, '')} left</small></span>
                 <button className="chip" onClick={() => setFill(m.id)}>+ Add stock</button>
               </div>
-              <div className="stock foot"><span className="sub">{by === null ? 'Enough for over two years' : by <= today ? 'Needed now' : `Lasts until ${dateText(by, today)}`}</span>{low && <span className="tag low">Running low</span>}</div>
+              <div className="stock foot"><span className="sub">{m.paused ? pausedText(m.paused, today) : m.pause ? `Pauses on ${dateText(m.pause.from, today)}` : by === null ? 'Enough for over two years' : by <= today ? 'Needed now' : `Lasts until ${dateText(by, today)}`}</span><button className="chip line" aria-label={`${m.paused ? 'Resume' : 'Pause'} ${m.name}`} onClick={() => setRest(m.id)}>{m.paused ? 'Resume' : 'Pause'}</button></div>
             </article>
           );
         })}
       </section>
       {(adding || chosen) && <MedForm key={edit ?? 'new'} med={adding ? undefined : chosen} today={today} time={time} onClose={() => { setAdding(false); setEdit(null); }} />}
+      {resting && <PauseSheet m={getData().meds.find((x) => x.id === resting.id)!} today={today} time={time} onClose={() => setRest(null)} toast={toast} />}
       {refill && <Refill m={refill} onClose={() => setFill(null)} toast={toast} />}
     </main>
   );
@@ -61,6 +63,42 @@ function Refill({ m, onClose, toast }: { m: Med; onClose: () => void; toast: (t:
   return (
     <Sheet title={`Add ${m.name} stock`} onClose={onClose} action={<button className="main" disabled={!ok} onClick={add}>Add to stock</button>}>
       <Field label={`How many ${count(2, m.unit).slice(2)} did you get?`} hint={ok ? `${v === start ? 'Same as last time. ' : ''}You'll have ${count(tidy(m.stock + n), m.unit)}.` : `You have ${count(m.stock, m.unit)} now.`}><input inputMode="decimal" value={v} onChange={(e) => set(e.target.value)} /></Field>
+    </Sheet>
+  );
+}
+
+/** A break from one medicine: when it starts, and when she's back on it. */
+function PauseSheet({ m, today, time, onClose, toast }: { m: Med; today: string; time: string; onClose: () => void; toast: (t: string, undo?: () => void) => void }) {
+  const on = isPaused(m, today), was = m.pause;
+  const [from, setFrom] = useState(was?.from ?? today), [ends, setEnds] = useState<'date' | 'open'>(was && !was.until ? 'open' : 'date'), [until, setUntil] = useState(was?.until ?? '');
+  const [tried, setTried] = useState(false), state = JSON.stringify([from, ends, until]), first = useRef(state);
+  const error = !from || (!on && from < today) ? 'Pick today or a later day to start.' : from > addDays(today, 730) ? 'Check the first day off.' : ends === 'open' ? '' : !until ? "Pick the day you're back on it." : until <= from || until <= today ? 'The day back must be after the first day off.' : until > addDays(today, 730) ? 'Check the day back.' : '';
+  const open = getData().doses.filter((x) => x.medId === m.id && x.date === today && x.state === 'unmarked' && !x.extra);
+  const apply = (pause: Med['pause'] | null, text: string) => {
+    const before = getData(), old = before.meds.find((x) => x.id === m.id)!, c = setPause(before, m.id, pause ?? null, today, time), had = new Set(before.doses.map((x) => x.id));
+    commit(c).catch(() => {});
+    toast(text, () => {
+      // Puts the break and today's doses back as they were, but keeps stock and anything marked since.
+      const now = getData(), cur = now.meds.find((x) => x.id === m.id)!, { pause: _p, ...rest } = cur, have = new Set(now.doses.map((x) => x.id));
+      commit({ meds: [{ ...rest, start: old.start, ...(old.pause ? { pause: old.pause } : {}) }], doses: before.doses.filter((x) => c.dropDoses.includes(x.id) && !have.has(x.id)), dropDoses: c.doses.filter((x) => !had.has(x.id) && now.doses.find((y) => y.id === x.id)?.state === 'unmarked').map((x) => x.id) }).catch(() => {});
+    });
+    onClose();
+  };
+  const save = () => {
+    setTried(true);
+    if (error) return;
+    const p = { from, ...(ends === 'date' ? { until } : {}) };
+    apply(p, from > today ? `${m.name} pauses on ${dateText(from, today)}` : p.until ? `${m.name} paused until ${dateText(p.until, today)}` : `${m.name} paused`);
+  };
+  return (
+    <Sheet title={on ? `${m.name} is paused` : `Pause ${m.name}`} onClose={onClose} dirty={state !== first.current} action={<>{tried && error && <p className="error" role="alert">{error}</p>}{on && state === first.current ? <button className="main" onClick={() => apply(null, `${m.name} is back on`)}>Resume today</button> : <button className="main" onClick={save}>{was ? 'Save changes' : 'Pause'}</button>}</>}>
+      <p className="lead">{on ? `Paused since ${dateText(from, today)}. ` : ''}No doses or reminders while it's paused. Your stock and history stay as they are.</p>
+      {!on && <Field label="First day off" hint={from === today && open.length ? `Today's ${open.length === 1 ? 'unmarked dose goes' : 'unmarked doses go'} away. Mark ${open.length === 1 ? 'it' : 'them'} first if you've taken ${open.length === 1 ? 'it' : 'them'}.` : undefined}><input type="date" value={from} min={today} onChange={(e) => setFrom(e.target.value)} /></Field>}
+      <fieldset className="rows"><legend>When it ends</legend>
+        <Seg label="When it ends" value={ends} options={[['date', 'On a date'], ['open', 'When I resume it']]} onChange={setEnds} />
+        {ends === 'date' ? <Field label="First day back on it" hint="It restarts by itself. Home tells you a week before."><input type="date" value={until} min={addDays(from > today ? from : today, 1)} onChange={(e) => setUntil(e.target.value)} /></Field> : <small>It stays paused until you tap Resume here.</small>}
+      </fieldset>
+      {was && !on && <button className="text wide" onClick={() => apply(null, `${m.name} won't be paused`)}>Cancel this pause</button>}
     </Sheet>
   );
 }
@@ -104,7 +142,7 @@ function MedForm({ med, today, time, onClose }: { med?: Med; today: string; time
     const now = med && getData().meds.find((x) => x.id === med.id);
     // If a dose was marked while this form was open, keep that change unless she typed a new stock count.
     const left = now && stock === String(med.stock) ? now.stock : tidy(n.stock);
-    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: med?.lowAt ?? 7, lowDays: n.low, supply: n.supply, ...(med?.lastFill ? { lastFill: med.lastFill } : {}), ...(note.trim() ? { note: note.trim() } : {}), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today, ...(hidden ? { hidden: true } : {}) }, today, time)).catch(() => {});
+    commit(saveMed(getData(), { id: med?.id ?? newId(), name: name.trim(), unit: unit.trim(), dose: tidy(n.dose), stock: left, lowAt: med?.lowAt ?? 7, lowDays: n.low, supply: n.supply, ...(med?.lastFill ? { lastFill: med.lastFill } : {}), ...(note.trim() ? { note: note.trim() } : {}), schedule, start: anchored ? start : med && med.start <= today ? med.start : today, through: today, ...(hidden ? { hidden: true } : {}), ...(now?.pause ? { pause: now.pause } : {}) }, today, time)).catch(() => {});
     onClose();
   };
   return (

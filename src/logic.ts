@@ -9,6 +9,9 @@ export type Schedule =
   | { type: 'interval'; times: string[]; every: number }
   | { type: 'cycle'; times: string[]; on: number; off: number }; // e.g. 2 days on, 1 day off
 
+/** A break from a medicine. `from` is the first day off and `until` the first day back. Without `until` it lasts until she resumes. */
+export interface Pause { from: string; until?: string }
+
 export interface Med {
   id: string;
   name: string;
@@ -25,6 +28,7 @@ export interface Med {
   through: string; // last day whose doses have been created
   removed?: boolean; // hidden, but its history stays
   hidden?: boolean; // left out of the family view
+  pause?: Pause; // now or coming up. Cleared once she's back on it
 }
 
 export type DoseState = 'unmarked' | 'taken' | 'missed';
@@ -108,13 +112,18 @@ export const tidy = (n: number) => Math.round(n * 1000) / 1000;
 
 /* ---------- schedules and doses ---------- */
 
-export function isDue(med: Pick<Med, 'schedule' | 'start'>, date: string): boolean {
-  if (date < med.start) return false;
-  const s = med.schedule;
+export const isPaused = (m: Pick<Med, 'pause'>, date: string) => !!m.pause && m.pause.from <= date && (!m.pause.until || date < m.pause.until);
+/** "Every X days" and "on and off" count again from the day she's back on it. */
+const anchored = (s: Schedule) => s.type === 'interval' || s.type === 'cycle';
+const restarted = (m: Med, day: string): Med => { const { pause: _was, ...rest } = m; return anchored(m.schedule) ? { ...rest, start: day } : rest; };
+
+export function isDue(med: Pick<Med, 'schedule' | 'start' | 'pause'>, date: string): boolean {
+  if (date < med.start || isPaused(med, date)) return false;
+  const s = med.schedule, start = med.pause?.until && date >= med.pause.until ? med.pause.until : med.start;
   if (s.type === 'daily') return true;
   if (s.type === 'weekdays') return s.days.includes(weekday(date));
-  if (s.type === 'cycle') return daysBetween(med.start, date) % (s.on + s.off) < s.on;
-  return daysBetween(med.start, date) % s.every === 0;
+  if (s.type === 'cycle') return daysBetween(start, date) % (s.on + s.off) < s.on;
+  return daysBetween(start, date) % s.every === 0;
 }
 
 const makeDose = (m: Med, date: string, time: string): Dose => ({
@@ -134,7 +143,8 @@ export function createDueDoses(d: Data, today: string): { meds: Med[]; doses: Do
         if (!have.has(x.id)) doses.push(x);
       }
     }
-    meds.push({ ...m, through: today });
+    const next = { ...m, through: today }, back = m.pause?.until;
+    meds.push(back && back <= today ? restarted(next, back) : next);
   }
   return { meds, doses };
 }
@@ -164,6 +174,28 @@ export function saveMed(d: Data, med: Med, today: string, now: string): { meds: 
   const keep = new Set(doses.map((x) => x.id));
   return { meds: [m], doses, dropDoses: open.filter((x) => !keep.has(x.id)).map((x) => x.id) };
 }
+
+/**
+ * Starts, changes or ends a break. Ending one is `null`, and she's back on it from today.
+ * Today's doses follow: unmarked ones go when it starts today, and ones still to come return when it ends.
+ */
+export function setPause(d: Data, id: string, pause: Pause | null, today: string, now: string): { meds: Med[]; doses: Dose[]; dropDoses: string[] } {
+  const m = d.meds.find((x) => x.id === id);
+  if (!m) return { meds: [], doses: [], dropDoses: [] };
+  const { pause: was, ...rest } = m;
+  return saveMed(d, pause ? { ...rest, pause } : was && was.from < today ? restarted(m, today) : rest, today, now);
+}
+
+/** Whether stock will be low on the day she's back on it. */
+export function lowAtRestart(d: Data, m: Med, today: string): boolean {
+  const by = refillBy(d, m, today), back = m.pause?.until;
+  return m.stock < m.dose || (!!back && by !== null && daysBetween(back, by) <= lowDaysOf(m));
+}
+
+/** Medicines that are paused now and start again within a week. */
+export const restartingSoon = (d: Data, today: string) => d.meds
+  .filter((m) => !m.removed && isPaused(m, today) && !!m.pause!.until && daysBetween(today, m.pause!.until) <= 7)
+  .sort((a, b) => a.pause!.until!.localeCompare(b.pause!.until!) || a.name.localeCompare(b.name));
 
 /** Hides a medication. Marked doses stay in the history; unmarked ones go. */
 export function removeMed(d: Data, id: string) {
@@ -299,11 +331,13 @@ export const lowDaysOf = (m: Med) => m.lowDays ?? (m.lowAt === 7 ? 7 : Math.max(
 /** Running low goes by how long it will last, so something taken often warns in time. */
 export function isLow(d: Data, m: Med, today: string): boolean {
   const by = refillBy(d, m, today);
-  return m.stock < m.dose || (by !== null && daysBetween(today, by) <= lowDaysOf(m));
+  return (m.stock < m.dose && !m.pause) || (by !== null && daysBetween(today, by) <= lowDaysOf(m));
 }
 export const supplyOf = (m: Med) => m.supply ?? 30;
 /** What one refill period uses, from the day after it runs out. Whole units, so nobody buys half a tablet. */
-export function needFor(m: Med, by: string): number {
+export function needFor(med: Med, by: string): number {
+  // A refill is the same size whether or not a break is coming. What's left over is there for afterwards.
+  const { pause, ...rest } = med, m: Med = pause?.until && by >= addDays(pause.until, -1) ? restarted(med, pause.until) : rest;
   return Math.ceil(tidy(range(addDays(by, 1), addDays(by, supplyOf(m))).filter((x) => isDue(m, x)).length * m.dose * m.schedule.times.length));
 }
 
@@ -391,7 +425,7 @@ const isNum = (n: unknown): n is number => typeof n === 'number' && isFinite(n) 
 const isStr = (s: unknown): s is string => typeof s === 'string';
 type Raw = Record<string, any>;
 const checks: Record<Table, (r: Raw) => boolean> = {
-  meds: (m) => isStr(m.id) && isStr(m.name) && isNum(m.dose) && m.dose > 0 && isStr(m.unit) && isNum(m.stock) && isNum(m.lowAt) && (m.lowDays === undefined || isNum(m.lowDays)) && (m.lastFill === undefined || isNum(m.lastFill)) && (m.supply === undefined || (Number.isInteger(m.supply) && m.supply >= 1 && m.supply <= 365)) && (m.note === undefined || isStr(m.note)) && isDate(m.start) && isDate(m.through)
+  meds: (m) => isStr(m.id) && isStr(m.name) && isNum(m.dose) && m.dose > 0 && isStr(m.unit) && isNum(m.stock) && isNum(m.lowAt) && (m.lowDays === undefined || isNum(m.lowDays)) && (m.lastFill === undefined || isNum(m.lastFill)) && (m.supply === undefined || (Number.isInteger(m.supply) && m.supply >= 1 && m.supply <= 365)) && (m.note === undefined || isStr(m.note)) && (m.pause === undefined || (!!m.pause && isDate(m.pause.from) && (m.pause.until === undefined || (isDate(m.pause.until) && m.pause.until > m.pause.from)))) && isDate(m.start) && isDate(m.through)
     && Array.isArray(m.schedule?.times) && m.schedule.times.length > 0 && m.schedule.times.every(isTime)
     && (m.schedule.type === 'daily'
       || (m.schedule.type === 'weekdays' && Array.isArray(m.schedule.days) && m.schedule.days.length > 0 && m.schedule.days.every((x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 7))
